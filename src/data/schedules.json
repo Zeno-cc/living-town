@@ -1,0 +1,86 @@
+{
+  "moveMinutesPerTile": 2,
+  "npcs": {
+    "alan": {
+      "days": {
+        "default": [
+          { "from": 360, "to": 420, "state": "sleep", "place": "阿岚家", "x": 36, "y": 62 },
+          { "from": 420, "to": 480, "state": "idle", "place": "阿岚家", "x": 36, "y": 62 },
+          { "from": 480, "to": 600, "state": "work", "place": "农田", "x": 42, "y": 60 },
+          { "from": 600, "to": 660, "state": "moveTo", "place": "广场", "x": 60, "y": 64 },
+          { "from": 660, "to": 780, "state": "social", "place": "广场", "x": 60, "y": 64 },
+          { "from": 780, "to": 1020, "state": "work", "place": "农田", "x": 42, "y": 60 },
+          { "from": 1020, "to": 1140, "state": "moveTo", "place": "酒馆", "x": 70, "y": 68 },
+          { "from": 1140, "to": 1290, "state": "social", "place": "酒馆", "x": 70, "y": 68 },
+          { "from": 1290, "to": 1380, "state": "moveTo", "place": "阿岚家", "x": 36, "y": 62 },
+          { "from": 1380, "to": 1440, "state": "sleep", "place": "阿岚家", "x": 36, "y": 62 }
+        ],
+        "7": [
+          { "from": 360, "to": 420, "state": "sleep", "place": "阿岚家", "x": 36, "y": 62 },
+          { "from": 420, "to": 480, "state": "idle", "place": "阿岚家", "x": 36, "y": 62 },
+          { "from": 480, "to": 600, "state": "work", "place": "农田", "x": 42, "y": 60 },
+          { "from": 600, "to": 780, "state": "social", "place": "广场", "x": 60, "y": 64 },
+          { "from": 780, "to": 1020, "state": "work", "place": "农田", "x": 42, "y": 60 },
+          { "from": 1020, "to": 1140, "state": "moveTo", "place": "酒馆", "x": 70, "y": 68 },
+          { "from": 1140, "to": 1290, "state": "social", "place": "酒馆", "x": 70, "y": 68 },
+          { "from": 1290, "to": 1380, "state": "moveTo", "place": "阿岚家", "x": 36, "y": 62 },
+          { "from": 1380, "to": 1440, "state": "sleep", "place": "阿岚家", "x": 36, "y": 62 }
+        ]
+      }
+    },
+    "zhoutang": {
+      "days": {
+        "default": [
+          { "from": 360, "to": 480, "state": "sleep", "place": "周棠家", "x": 62, "y": 58 },
+          { "from": 480, "to": 540, "state": "moveTo", "place": "杂货店", "x": 64, "y": 60 },
+          { "from": 540, "to": 1020, "state": "work", "place": "杂货店", "x": 64, "y": 60 },
+          { "from": 1020, "to": 1080, "state": "idle", "place": "杂货店", "x": 64, "y": 60 },
+          { "from": 1080, "to": 1200, "state": "social", "place": "广场", "x": 60, "y": 64 },
+          { "from": 1200, "to": 1260, "state": "moveTo", "place": "酒馆", "x": 70, "y": 68 },
+          { "from": 1260, "to": 1320, "state": "social", "place": "酒馆", "x": 70, "y": 68 },
+          { "from": 1320, "to": 1380, "state": "moveTo", "place": "周棠家", "x": 62, "y": 58 },
+          { "from": 1380, "to": 1440, "state": "sleep", "place": "周棠家", "x": 62, "y": 58 }
+        ],
+        "7": [
+          { "from": 360, "to": 480, "state": "sleep", "place": "周棠家", "x": 62, "y": 58 },
+          { "from": 480, "to": 540, "state": "moveTo", "place": "杂货店", "x": 64, "y": 60 },
+          { "from": 540, "to": 960, "state": "work", "place": "杂货店", "x": 64, "y": 60 },
+          { "from": 960, "to": 1020, "state": "moveTo", "place": "广场", "x": 60, "y": 64 },
+          { "from": 1020, "to": 1200, "state": "social", "place": "广场", "x": 60, "y": 64 },
+          { "from": 1200, "to": 1260, "state": "moveTo", "place": "酒馆", "x": 70, "y": 68 },
+          { "from": 1260, "to": 1320, "state": "social", "place": "酒馆", "x": 70, "y": 68 },
+          { "from": 1320, "to": 1380, "state": "moveTo", "place": "周棠家", "x": 62, "y": 58 },
+          { "from": 1380, "to": 1440, "state": "sleep", "place": "周棠家", "x": 62, "y": 58 }
+        ]
+      }
+    },
+    "laomai": {
+      "days": {
+        "default": [
+          { "from": 360, "to": 480, "state": "sleep", "place": "老麦家", "x": 72, "y": 66 },
+          { "from": 480, "to": 540, "state": "moveTo", "place": "酒馆", "x": 70, "y": 68 },
+          { "from": 540, "to": 780, "state": "work", "place": "酒馆", "x": 70, "y": 68 },
+          { "from": 780, "to": 840, "state": "moveTo", "place": "广场", "x": 60, "y": 64 },
+          { "from": 840, "to": 960, "state": "social", "place": "广场", "x": 60, "y": 64 },
+          { "from": 960, "to": 1020, "state": "moveTo", "place": "酒馆", "x": 70, "y": 68 },
+          { "from": 1020, "to": 1300, "state": "social", "place": "酒馆", "x": 70, "y": 68 },
+          { "from": 1300, "to": 1360, "state": "idle", "place": "酒馆", "x": 70, "y": 68 },
+          { "from": 1360, "to": 1400, "state": "moveTo", "place": "老麦家", "x": 72, "y": 66 },
+          { "from": 1400, "to": 1440, "state": "sleep", "place": "老麦家", "x": 72, "y": 66 }
+        ],
+        "7": [
+          { "from": 360, "to": 480, "state": "sleep", "place": "老麦家", "x": 72, "y": 66 },
+          { "from": 480, "to": 540, "state": "moveTo", "place": "酒馆", "x": 70, "y": 68 },
+          { "from": 540, "to": 720, "state": "work", "place": "酒馆", "x": 70, "y": 68 },
+          { "from": 720, "to": 780, "state": "moveTo", "place": "广场", "x": 60, "y": 64 },
+          { "from": 780, "to": 1020, "state": "social", "place": "广场", "x": 60, "y": 64 },
+          { "from": 1020, "to": 1080, "state": "moveTo", "place": "酒馆", "x": 70, "y": 68 },
+          { "from": 1080, "to": 1320, "state": "social", "place": "酒馆", "x": 70, "y": 68 },
+          { "from": 1320, "to": 1360, "state": "idle", "place": "酒馆", "x": 70, "y": 68 },
+          { "from": 1360, "to": 1400, "state": "moveTo", "place": "老麦家", "x": 72, "y": 66 },
+          { "from": 1400, "to": 1440, "state": "sleep", "place": "老麦家", "x": 72, "y": 66 }
+        ]
+      }
+    }
+  }
+}

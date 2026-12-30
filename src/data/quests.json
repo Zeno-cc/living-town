@@ -1,0 +1,57 @@
+{
+  "quests": [
+    {
+      "id": "q_parsnip_tavern",
+      "title": "给酒馆送 2 个防风草",
+      "summary": "老麦想做新菜，缺两根防风草。",
+      "giver": "laomai",
+      "item": "parsnip",
+      "count": 2,
+      "rewardGold": 80,
+      "rewardHearts": 1,
+      "unlock": "tavern"
+    },
+    {
+      "id": "q_potato_shop",
+      "title": "杂货店的土豆订单",
+      "summary": "周棠的货架空了，要 3 个土豆补上。",
+      "giver": "zhoutang",
+      "item": "potato",
+      "count": 3,
+      "rewardGold": 120,
+      "rewardHearts": 1
+    },
+    {
+      "id": "q_strawberry_alan",
+      "title": "阿岚家的草莓篮子",
+      "summary": "阿岚想尝点甜的，托你带 2 个草莓。",
+      "giver": "alan",
+      "item": "strawberry",
+      "count": 2,
+      "rewardGold": 150,
+      "rewardHearts": 1
+    },
+    {
+      "id": "q_blueberry_tavern",
+      "title": "酒馆的蓝莓果酱",
+      "summary": "老麦答应给客人做蓝莓果酱，要 3 个蓝莓。",
+      "giver": "laomai",
+      "item": "blueberry",
+      "count": 3,
+      "rewardGold": 140,
+      "rewardHearts": 1,
+      "requires": "q_parsnip_tavern"
+    },
+    {
+      "id": "q_pumpkin_square",
+      "title": "广场的南瓜灯",
+      "summary": "周棠要在广场摆一盏南瓜灯，缺一个南瓜。",
+      "giver": "zhoutang",
+      "item": "pumpkin",
+      "count": 1,
+      "rewardGold": 200,
+      "rewardHearts": 2,
+      "requires": "q_potato_shop"
+    }
+  ]
+}
