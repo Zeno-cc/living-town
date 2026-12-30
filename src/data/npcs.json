@@ -1,0 +1,70 @@
+{
+  "npcs": [
+    {
+      "id": "alan",
+      "name": "阿岚",
+      "role": "农夫",
+      "bio": "住在农场东头，种了半辈子地。话少，手上的活从不拖到第二天。",
+      "personality": {
+        "traits": ["寡言", "勤快", "护短"],
+        "flippable": [
+          { "on": "寡言", "off": "健谈" },
+          { "on": "勤快", "off": "拖延" },
+          { "on": "护短", "off": "记仇" }
+        ],
+        "speech": "短句，少用形容词"
+      },
+      "tastes": {
+        "loves": ["parsnip"],
+        "likes": ["potato"],
+        "dislikes": ["strawberry"]
+      },
+      "home": { "x": 36, "y": 62, "place": "阿岚家" },
+      "motif": [0, 2, 5]
+    },
+    {
+      "id": "zhoutang",
+      "name": "周棠",
+      "role": "杂货店老板",
+      "bio": "管着镇上唯一一家杂货店，账算得清，嘴也不饶人，但谁家断粮她都记着。",
+      "personality": {
+        "traits": ["精打细算", "健忘", "爱管闲事"],
+        "flippable": [
+          { "on": "精打细算", "off": "大手大脚" },
+          { "on": "健忘", "off": "过目不忘" },
+          { "on": "爱管闲事", "off": "不问闲事" }
+        ],
+        "speech": "先报价，再说事"
+      },
+      "tastes": {
+        "loves": ["strawberry"],
+        "likes": ["parsnip"],
+        "dislikes": ["blueberry"]
+      },
+      "home": { "x": 62, "y": 58, "place": "周棠家" },
+      "motif": [-2, 0, 3]
+    },
+    {
+      "id": "laomai",
+      "name": "老麦",
+      "role": "酒馆老板",
+      "bio": "酒馆开了二十多年，镇上没有他没听过的事。耳朵背，嗓门大。",
+      "personality": {
+        "traits": ["话多", "耳背", "护短"],
+        "flippable": [
+          { "on": "话多", "off": "沉默" },
+          { "on": "耳背", "off": "耳尖" },
+          { "on": "护短", "off": "记仇" }
+        ],
+        "speech": "嗓门大，爱重复"
+      },
+      "tastes": {
+        "loves": ["potato"],
+        "likes": ["corn"],
+        "dislikes": ["strawberry"]
+      },
+      "home": { "x": 72, "y": 66, "place": "老麦家" },
+      "motif": [-3, 0, 2]
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "sell": {
+    "parsnip": 20,
+    "potato": 50,
+    "strawberry": 35,
+    "blueberry": 25,
+    "corn": 60,
+    "pumpkin": 150
+  },
+  "seed": {
+    "parsnip": 8,
+    "potato": 20,
+    "strawberry": 45,
+    "blueberry": 30,
+    "corn": 25,
+    "pumpkin": 60
+  },
+  "goods": {
+    "bread": 15,
+    "meal": 40,
+    "backpack_expansion": 500
+  },
+  "discounts": [
+    { "hearts": 2, "rate": 0.05 },
+    { "hearts": 6, "rate": 0.1 }
+  ],
+  "gift": {
+    "correctHearts": 2,
+    "wrongHearts": -0.5,
+    "repeatFrom": 4,
+    "repeatHearts": 0.5
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "crops": [
+    { "id": "parsnip", "name": "防风草", "seasons": [0], "seedPrice": 8, "days": 3, "yield": 1, "price": 20 },
+    { "id": "potato", "name": "土豆", "seasons": [0, 1], "seedPrice": 20, "days": 5, "yield": 1, "price": 50 },
+    { "id": "strawberry", "name": "草莓", "seasons": [1], "seedPrice": 45, "days": 8, "yield": 2, "price": 35 },
+    { "id": "blueberry", "name": "蓝莓", "seasons": [1], "seedPrice": 30, "days": 6, "yield": 2, "price": 25 },
+    { "id": "corn", "name": "玉米", "seasons": [2], "seedPrice": 25, "days": 7, "yield": 1, "price": 60 },
+    { "id": "pumpkin", "name": "南瓜", "seasons": [2], "seedPrice": 60, "days": 10, "yield": 1, "price": 150 }
+  ]
+}

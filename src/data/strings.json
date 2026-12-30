@@ -1,0 +1,84 @@
+{
+  "language": "zh-CN",
+  "ui": {
+    "town": "春分镇",
+    "shop": "杂货店",
+    "tavern": "酒馆",
+    "square": "广场",
+    "board": "告示板",
+    "questOffered": "告示板上写着：{title}",
+    "questAccepted": "已接下委托：{title}",
+    "questDone": "委托完成：{title}，拿到 {gold} 金币。",
+    "giftGiven": "你把{item}送给了{npc}。",
+    "giftWrong": "{npc}收下了{item}，看起来不太喜欢。",
+    "heartsUp": "{npc}的好感提升了。",
+    "sleep": "今天到此为止。",
+    "watered": "浇过水了。",
+    "shipped": "出货箱清了，{gold} 金币到账。"
+  },
+  "dialog": {
+    "greet": {
+      "neutral": ["{npc}，是你啊。今天来得早。", "早啊，{player}。{place}这边一切都好。"],
+      "warm": ["你来了，{player}。我正想着你会不会路过。", "{player}！今天气色不错。"],
+      "cold": ["嗯。{player}。", "有事？"],
+      "angry": ["……又是你，{player}。"],
+      "sad": ["……你好，{player}。"]
+    },
+    "inform": {
+      "neutral": ["听我说，{rumor}。", "镇上都在讲：{rumor}。"],
+      "warm": ["{player}，我跟你说件事——{rumor}。", "这事我只跟你讲：{rumor}。"],
+      "cold": ["听说了吗，{rumor}。信不信随你。"],
+      "angry": ["{rumor}。别问我怎么知道的。"],
+      "sad": ["……{rumor}。就这些。"]
+    },
+    "ask": {
+      "neutral": ["{player}，{item}的事你知道吗？", "问你一句：{item}，你怎么看？"],
+      "warm": ["{player}，帮我个忙，{item}的事你怎么看？"],
+      "cold": ["喂，{item}的事你知道多少？"],
+      "angry": ["你到底知不知道{item}的事？"],
+      "sad": ["……{item}，你能告诉我吗？"]
+    },
+    "refuse": {
+      "neutral": ["今天不行，{player}。", "这件事我帮不了。"],
+      "warm": ["抱歉，{player}，这次真不行。"],
+      "cold": ["不行。没有商量。"],
+      "angry": ["我说了不行，{player}。"],
+      "sad": ["……对不起，做不到。"]
+    },
+    "invite": {
+      "neutral": ["{player}，晚点来{place}吧。", "今晚在{place}见。"],
+      "warm": ["{player}，来{place}坐坐吧，我给你留了位置。"],
+      "cold": ["要不要来{place}，随你。"],
+      "angry": ["来{place}，把话说清楚。"],
+      "sad": ["……要是你有空，来{place}陪我说说话。"]
+    },
+    "farewell": {
+      "neutral": ["先这样，{player}。", "走了，回头见。"],
+      "warm": ["路上当心，{player}，明天见。"],
+      "cold": ["行了，我忙了。"],
+      "angry": ["别再来烦我。"],
+      "sad": ["……走吧。"]
+    },
+    "shop": {
+      "neutral": ["要买点什么？{item}卖{price}金币，面包 15 金币。", "{item}，{price}金币，要多少？"],
+      "warm": ["老朋友了，{item}算你{price}金币。"],
+      "cold": ["看好了再问价。{item} {price}金币。"],
+      "angry": ["不买就别挡着门口。"],
+      "sad": ["……今天没什么精神，{item} {price}金币，你自己拿。"]
+    },
+    "quest": {
+      "neutral": ["告示板上有条委托：{item}×{count}，报酬{gold}金币。", "帮我收{item}×{count}，{gold}金币。"],
+      "warm": ["{player}，我这儿有个活计：{item}×{count}，报酬不少。"],
+      "cold": ["有事要做：{item}×{count}，做完再说。"],
+      "angry": ["把{item}×{count}拿来，别的少说。"],
+      "sad": ["……要是你肯帮我，{item}×{count}就行。"]
+    },
+    "idle": {
+      "neutral": ["……", "今天天气还行。"],
+      "warm": ["{player}，坐会儿再走。"],
+      "cold": ["……"],
+      "angry": ["……"],
+      "sad": ["……没什么。"]
+    }
+  }
+}
