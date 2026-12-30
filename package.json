@@ -9,13 +9,22 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview --host 0.0.0.0"
+    "preview": "vite preview --host 0.0.0.0",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "e2e": "playwright test",
+    "check:assets": "node tools/check-assets.mjs",
+    "size:budget": "node tools/size-budget.mjs",
+    "ci:verify": "npm run test:coverage && npm run build && npm run check:assets && npm run size:budget"
   },
   "dependencies": {
-    "phaser": "^4.3.0"
+    "phaser": "4.3.0"
   },
   "devDependencies": {
-    "typescript": "^7.1.2",
-    "vite": "^8.4.6"
+    "@playwright/test": "1.66.1",
+    "@vitest/coverage-v8": "5.1.2",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
   }
 }
