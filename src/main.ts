@@ -1,27 +1,22 @@
 import Phaser from 'phaser';
-
-class BootScene extends Phaser.Scene {
-  constructor() {
-    super('Boot');
-  }
-
-  create() {
-    this.add
-      .text(this.scale.width / 2, this.scale.height / 2, '活世界 · Living Town', {
-        fontFamily: 'monospace',
-        fontSize: '32px',
-        color: '#f4f1de',
-      })
-      .setOrigin(0.5);
-  }
-}
+import { BootScene } from './scenes/BootScene';
+import { PreloadScene } from './scenes/PreloadScene';
+import { UIScene } from './scenes/UIScene';
+import { WorldScene } from './scenes/WorldScene';
 
 new Phaser.Game({
   type: Phaser.AUTO,
   parent: 'game',
-  width: 960,
-  height: 540,
+  width: 480,
+  height: 270,
+  zoom: 2,
   pixelArt: true,
-  backgroundColor: '#1d2b53',
-  scene: [BootScene],
+  roundPixels: true,
+  antialias: false,
+  backgroundColor: '#1e3a2a',
+  scale: {
+    mode: Phaser.Scale.FIT,
+    autoCenter: Phaser.Scale.CENTER_BOTH,
+  },
+  scene: [BootScene, PreloadScene, WorldScene, UIScene],
 });
