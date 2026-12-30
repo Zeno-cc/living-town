@@ -21,7 +21,6 @@ import {
   type WorldMapData,
 } from '../render/worldMap';
 import { syncDom } from '../ui/domState';
-import { greeting } from '../ui/dialogueData';
 import { SimBridge, type StorageLike } from '../ui/simBridge';
 import {
   openPanel,
@@ -473,7 +472,7 @@ export class WorldScene extends Phaser.Scene {
 
   private openDialog(npcId: string): void {
     this.bridge.meetNpc(npcId);
-    uiState.dialog = { npcId, line: greeting(npcId, this.bridge.state) };
+    uiState.dialog = { npcId, line: this.bridge.npcLine(npcId, 'greet') };
     openPanel('dialog');
     // openPanel 会把 cursor 归零；dialog 在 openPanel 之前赋值，保持引用
   }

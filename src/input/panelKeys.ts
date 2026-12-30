@@ -60,7 +60,20 @@ function confirmDialog(bridge: SimBridge, now: number): void {
     closePanel();
     return;
   }
-  dialog.line = optionResponse(dialog.npcId, cursor, bridge.state);
+  if (cursor === 0) {
+    const rumor = bridge.rumors()[0];
+    dialog.line = rumor
+      ? bridge.npcLine(dialog.npcId, 'inform', {
+          rumor: {
+            subject: rumor.subject,
+            claim: rumor.claim,
+            confidence: rumor.confidence,
+          },
+        })
+      : optionResponse(dialog.npcId, cursor, bridge.state);
+  } else {
+    dialog.line = optionResponse(dialog.npcId, cursor, bridge.state);
+  }
   uiState.cursor = 0;
   bumpUi();
   if (cursor === 1) {
