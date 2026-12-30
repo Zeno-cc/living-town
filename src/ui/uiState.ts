@@ -1,0 +1,68 @@
+// UI 面板共享状态：WorldScene 负责键盘与写入，UIScene 只负责按 version 重绘。
+
+export type PanelId = 'none' | 'backpack' | 'dialog' | 'board' | 'shop' | 'help';
+
+export interface DialogState {
+  npcId: string;
+  line: string;
+}
+
+export interface UiState {
+  panel: PanelId;
+  cursor: number;
+  dialog: DialogState | null;
+  inputMode: boolean;
+  inputText: string;
+  toast: string;
+  toastUntil: number;
+  version: number;
+}
+
+export const uiState: UiState = {
+  panel: 'none',
+  cursor: 0,
+  dialog: null,
+  inputMode: false,
+  inputText: '',
+  toast: '',
+  toastUntil: 0,
+  version: 0,
+};
+
+export function bumpUi(): void {
+  uiState.version += 1;
+}
+
+export function openPanel(panel: PanelId): void {
+  uiState.panel = panel;
+  uiState.cursor = 0;
+  uiState.inputMode = false;
+  uiState.inputText = '';
+  bumpUi();
+}
+
+export function closePanel(): void {
+  uiState.panel = 'none';
+  uiState.cursor = 0;
+  uiState.dialog = null;
+  uiState.inputMode = false;
+  uiState.inputText = '';
+  bumpUi();
+}
+
+export function showToast(text: string, now: number): void {
+  uiState.toast = text;
+  uiState.toastUntil = now + 2200;
+  bumpUi();
+}
+
+export function resetUiState(): void {
+  uiState.panel = 'none';
+  uiState.cursor = 0;
+  uiState.dialog = null;
+  uiState.inputMode = false;
+  uiState.inputText = '';
+  uiState.toast = '';
+  uiState.toastUntil = 0;
+  bumpUi();
+}
