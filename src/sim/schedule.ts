@@ -145,6 +145,25 @@ export function resolvePosition(
   };
 }
 
+/** 在当天日程上盖一段营业窗口：切掉重叠节点，插入窗口节点，保持首尾相接。 */
+export function overlayNode(
+  nodes: readonly ScheduleNode[],
+  window: ScheduleNode,
+): ScheduleNode[] {
+  const out: ScheduleNode[] = [];
+  for (const node of nodes) {
+    if (node.to <= window.from || node.from >= window.to) {
+      out.push(node);
+      continue;
+    }
+    if (node.from < window.from) out.push({ ...node, to: window.from });
+    if (node.to > window.to) out.push({ ...node, from: window.to });
+  }
+  out.push({ ...window });
+  out.sort((a, b) => a.from - b.from);
+  return out;
+}
+
 export function findNpcSchedule(
   table: ScheduleTable,
   npcId: string,

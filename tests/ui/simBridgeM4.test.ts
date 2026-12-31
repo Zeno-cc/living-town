@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatCallResult, ClientChatRequest, ClientReply, LlmClientLike } from '../../src/ai/apiClient';
 import { npcs } from '../../src/data';
-import { SimBridge } from '../../src/ui/simBridge';
+import { SimBridge, type StorageLike } from '../../src/ui/simBridge';
 
 function makeBridge(seed = 42, llm?: LlmClientLike): SimBridge {
   return SimBridge.createNew(() => 1_700_000_000_000, {
@@ -9,6 +9,19 @@ function makeBridge(seed = 42, llm?: LlmClientLike): SimBridge {
     start: { x: 8, y: 52 },
     ...(llm ? { llm } : {}),
   });
+}
+
+function memoryStorage(): StorageLike {
+  const data = new Map<string, string>();
+  return {
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => {
+      data.set(key, value);
+    },
+    removeItem: (key) => {
+      data.delete(key);
+    },
+  };
 }
 
 const NO_LLM: LlmClientLike = {
@@ -85,6 +98,52 @@ describe('玩家话语入史（#27）', () => {
     expect(bridge.retellPlayerSpeech(said.id, 'laomai').ok).toBe(true);
     expect(bridge.townlogSeeds()).toHaveLength(1);
     expect(bridge.retellPlayerSpeech('nope', 'laomai').ok).toBe(false);
+  });
+
+  it('persists townlog.seeds and the rumor spread log across a reload', () => {
+    const storage = memoryStorage();
+    const bridge = SimBridge.createNew(() => 1_700_000_000_000, {
+      seed: 42,
+      start: { x: 8, y: 52 },
+      storage,
+    });
+    bridge.seedRumor({
+      id: 'persist_rumor',
+      subject: 'player',
+      claim: '农场主把河边的柳树砍了',
+      detail: { degree: '一些' },
+      valence: 0,
+      origin: 'observed',
+      source: 'alan',
+      refs: ['e_1_1'],
+    });
+    expect(bridge.spreadRumor('persist_rumor', 'alan', 'suhe')).not.toBeNull();
+    expect(bridge.spreadRumor('persist_rumor', 'suhe', 'zhoutang')).not.toBeNull();
+    expect(bridge.spreadRumor('persist_rumor', 'zhoutang', 'laomai')).not.toBeNull();
+    bridge.sleep();
+    expect(bridge.townlogSeeds().map((seed) => seed.id)).toContain('persist_rumor');
+    bridge.publicSpeech('我要搬走了');
+    const seeded = bridge.townlogSeeds().length;
+
+    bridge.seedRumor({
+      id: 'day2_rumor',
+      subject: 'player',
+      claim: '农场主今天没出门',
+      detail: {},
+      valence: 0,
+      origin: 'observed',
+      source: 'alan',
+    });
+    expect(bridge.spreadRumor('day2_rumor', 'alan', 'suhe')).not.toBeNull();
+    bridge.save();
+
+    const open = SimBridge.loadOrDefault(storage, () => 1_700_000_000_000);
+    expect(open.state.day).toBe(2);
+    expect(open.townlogSeeds().length).toBe(seeded);
+    expect(open.state.townlog.seeds.map((seed) => seed.id)).toContain('persist_rumor');
+    expect(open.rumors().some((rumor) => rumor.id === 'day2_rumor')).toBe(true);
+    expect(open.spreadRumor('day2_rumor', 'alan', 'zhoutang')).toBeNull();
+    expect(open.spreadRumor('day2_rumor', 'suhe', 'zhoutang')).not.toBeNull();
   });
 
   it('escalates on keyword hit at importance 8 and on public speech', async () => {
@@ -175,6 +234,115 @@ describe('居民自发事件（#28）', () => {
     expect(line).toContain(found!.text);
     expect(bridge.memory()[found!.npcId]?.pendingMention).not.toContain(found!.eventId);
     expect(bridge.npcLine(found!.npcId, 'greet')).not.toContain(found!.text);
+  });
+
+  it('removes a resident who left town from the schedule and keeps it across reload', () => {
+    const storage = memoryStorage();
+    const bridge = SimBridge.createNew(() => 1_700_000_000_000, {
+      seed: 42,
+      start: { x: 8, y: 52 },
+      storage,
+    });
+    for (let i = 0; i < 4; i += 1) bridge.sleep();
+    expect(bridge.state.day).toBe(5);
+    expect(bridge.hasLeftTown('xiaoman')).toBe(true);
+    expect(bridge.npcPosition('xiaoman')).toBeNull();
+    expect(bridge.npcPosition('alan')).not.toBeNull();
+    for (const npc of npcs) {
+      const bank = bridge.memory()[npc.id]!;
+      const mentioned = bank.pendingMention.some((id) =>
+        bank.eventLog.some((event) => event.id === id && event.text.includes('小满')),
+      );
+      expect(mentioned).toBe(true);
+    }
+
+    const open = SimBridge.loadOrDefault(storage, () => 1_700_000_000_000);
+    expect(open.hasLeftTown('xiaoman')).toBe(true);
+    expect(open.npcPosition('xiaoman')).toBeNull();
+    expect(open.state.flags['spontaneous:left:xiaoman']).toBe(5);
+  });
+
+  it('turns a new shop into a schedule node and a board commission, saved by flag', () => {
+    const storage = memoryStorage();
+    const bridge = SimBridge.createNew(() => 1_700_000_000_000, {
+      seed: 42,
+      start: { x: 8, y: 52 },
+      storage,
+    });
+    bridge.sleep();
+    expect(bridge.state.day).toBe(2);
+    expect(bridge.hasOpenedShop('laomai')).toBe(true);
+    bridge.state.minutes = 12 * 60;
+    const pos = bridge.npcPosition('laomai');
+    expect(pos?.state).toBe('work');
+    expect(pos?.place).toBe('老麦家');
+    expect(pos?.x).toBe(58);
+    expect(pos?.y).toBe(24);
+
+    const slots = bridge.boardSlots();
+    expect(slots).toEqual(['board_1', 'shop_laomai']);
+    const info = bridge.boardQuestInfo('shop_laomai');
+    expect(info.title).toContain('新铺子的开张订单');
+    expect(info.giver).toBe('laomai');
+    expect(info.count).toBe(2);
+    expect(info.status).toBe('none');
+    expect(bridge.acceptBoardQuest('shop_laomai').ok).toBe(true);
+
+    const open = SimBridge.loadOrDefault(storage, () => 1_700_000_000_000);
+    open.state.minutes = 12 * 60;
+    expect(open.hasOpenedShop('laomai')).toBe(true);
+    expect(open.npcPosition('laomai')?.place).toBe('老麦家');
+    expect(open.boardSlots()).toEqual(['board_1', 'shop_laomai']);
+    expect(open.boardQuestInfo('shop_laomai').status).toBe('active');
+  });
+
+  it('pins a wedding for all 12 residents and keeps it after reload', () => {
+    const storage = memoryStorage();
+    const bridge = SimBridge.createNew(() => 1_700_000_000_000, {
+      seed: 42,
+      start: { x: 8, y: 52 },
+      storage,
+    });
+    for (let i = 0; i < 39; i += 1) bridge.sleep();
+    expect(bridge.state.day).toBe(40);
+    const text = '老麦和阿迅成亲了';
+    for (const npc of npcs) {
+      const bank = bridge.memory()[npc.id]!;
+      const pinned = bank.pinned.find((event) => event.kind === 'npc_event' && event.text === text);
+      expect(pinned).toBeDefined();
+      expect(pinned?.pin).toBe(true);
+      expect(bank.pendingMention).toContain(pinned?.id);
+    }
+    const open = SimBridge.loadOrDefault(storage, () => 1_700_000_000_000);
+    const bank = open.memory().alan!;
+    expect(bank.pinned.some((event) => event.text === text)).toBe(true);
+    expect(open.state.flags['spontaneous:married:axun|laomai']).toBe(40);
+  });
+
+  it('makes both quarrellers spread a rumor that survives reload', () => {
+    const storage = memoryStorage();
+    const bridge = SimBridge.createNew(() => 1_700_000_000_000, {
+      seed: 42,
+      start: { x: 8, y: 52 },
+      storage,
+    });
+    bridge.sleep();
+    expect(bridge.state.day).toBe(2);
+    const rumor = bridge.rumors().find((entry) => entry.claim.includes('吵了一架'));
+    expect(rumor).toBeDefined();
+    expect(rumor?.claim).toBe('阿潮和阿歌在酒馆门口吵了一架');
+    expect(rumor?.path.map((hop) => hop.from)).toEqual(['achao', 'age']);
+    expect(rumor?.ttl).toBe(0);
+    expect(bridge.state.townlog.spreadLog.achao).toBe(2);
+    expect(bridge.state.townlog.spreadLog.age).toBe(2);
+
+    const open = SimBridge.loadOrDefault(storage, () => 1_700_000_000_000);
+    expect(open.rumors().some((entry) => entry.id === rumor?.id)).toBe(true);
+    expect(open.state.townlog.spreadLog.achao).toBe(2);
+    expect(open.spreadRumor(rumor!.id, 'achao', 'suhe')).toBeNull();
+
+    open.sleep();
+    expect(open.townlogSeeds().some((seed) => seed.id === rumor?.id)).toBe(true);
   });
 
   it('writes dedupe flags for wedded pairs and never repeats a wedding', () => {
