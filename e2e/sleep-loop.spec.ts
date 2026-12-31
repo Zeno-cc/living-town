@@ -30,8 +30,10 @@ test('sleep-loop: 睡到次日 data-day +1，金币按出货结算', async ({ pa
 
   const goldBefore = Number(await attr(page, 'gold'));
   const sellPrice = Number(await attr(page, 'sell-parsnip'));
-  expect(sellPrice).toBeGreaterThanOrEqual(16);
-  expect(sellPrice).toBeLessThanOrEqual(24);
+  // 防风草基准价 20：日波动 ±20%（PRICE_SWING）× 年度价差 ±20%（YEAR_PRICE_BIAS）
+  // → 13..29。每局 seed 不同，旧断言 16..24 会随年度价差抖动。
+  expect(sellPrice).toBeGreaterThanOrEqual(13);
+  expect(sellPrice).toBeLessThanOrEqual(29);
   await sleepAtBed(page, [
     [184, 830],
     [104, 830],

@@ -98,9 +98,21 @@ export class UIScene extends Phaser.Scene {
       .text(472, 8, '', textStyle({ fontSize: '8px' }))
       .setOrigin(1, 0)
       .setDepth(11);
-    this.energyLabel = this.add.text(6, 255, '体力', textStyle({ fontSize: '8px', color: '#f4ecd8' })).setDepth(11);
+    this.energyLabel = this.add
+      .text(
+        6,
+        255,
+        '体力',
+        textStyle({ fontSize: '8px', color: '#f4ecd8', backgroundColor: '#2b2320', padding: { x: 2, y: 1 } }),
+      )
+      .setDepth(11);
     this.hintText = this.add
-      .text(474, 257, 'Tab 地图 · I 背包 · F1 帮助 · M 静音', textStyle({ fontSize: '7px', color: '#f4ecd8' }))
+      .text(
+        474,
+        257,
+        'Tab 地图 · I 背包 · F1 帮助 · M 静音',
+        textStyle({ fontSize: '7px', color: '#f4ecd8', backgroundColor: '#2b2320', padding: { x: 2, y: 1 } }),
+      )
       .setOrigin(1, 0)
       .setDepth(11);
 
