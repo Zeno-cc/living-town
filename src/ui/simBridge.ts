@@ -301,6 +301,7 @@ import {
   type SlotSummary,
   type StorageLike as SaveStorageLike,
 } from '../save/storage';
+import { Telemetry, type TelemetryEvent, type TelemetryName } from '../sim/telemetry';
 
 export { SAVE_KEY };
 
@@ -904,6 +905,8 @@ export class SimBridge {
   feastPlan: FeastPlan | null = null;
   feastSeating: Record<string, number> = {};
   vigil: VigilEntry[] | null = null;
+  telemetry: Telemetry;
+  private lastTutorialStep = -1;
   private storage: StorageLike | null;
   private now: () => number;
   private memories: Record<string, MemoryBank> = {};
@@ -922,6 +925,7 @@ export class SimBridge {
       now?: () => number;
       slot?: number;
       llm?: LlmClientLike;
+      telemetryEndpoint?: string | null;
     } = {},
   ) {
     this.state = state;
@@ -929,10 +933,57 @@ export class SimBridge {
     this.now = options.now ?? (() => Date.now());
     this.slot = options.slot ?? 0;
     this.llmClient = options.llm ?? createLlmClient();
+    this.telemetry = new Telemetry({
+      storage: options.storage ?? null,
+      now: this.now,
+      endpoint: options.telemetryEndpoint,
+    });
+    this.telemetry.bindSave(this.slot, state.seed);
+    this.telemetry.setDay(state.day);
     this.rumorBook = createRumorBook(state.rumors.map(toRumorRecord));
     this.loadMemories(state);
     syncBoard(state.board, state.rumors);
+    this.lastTutorialStep = tutorialStepOf(state)?.step ?? -1;
     this.applyOfflineReturn();
+  }
+
+  // ── 埋点 ───────────────────────────────────────────────
+
+  track(name: TelemetryName, payload?: Record<string, unknown>): TelemetryEvent {
+    this.telemetry.setDay(this.state.day);
+    return this.telemetry.track(name, payload);
+  }
+
+  telemetryEvents(): TelemetryEvent[] {
+    return this.telemetry.events();
+  }
+
+  /** 引导步骤旗标变化时记一条 tutorial_step。 */
+  private noteTutorial(): void {
+    const step = tutorialStepOf(this.state)?.step ?? -1;
+    if (step === this.lastTutorialStep) return;
+    this.lastTutorialStep = step;
+    this.track('tutorial_step', { step: step < 0 ? 'done' : step });
+  }
+
+  /** 同步口供板；新出现的卡片即玩家听到的流言。 */
+  private syncBoardWithTelemetry(): void {
+    const before = this.state.board.cards.length;
+    syncBoard(this.state.board, this.state.rumors);
+    const cards = this.state.board.cards;
+    for (let i = before; i < cards.length; i += 1) {
+      const card = cards[i];
+      if (!card) continue;
+      this.track('rumor_received', { subject: card.subject, source: card.sourceNpc });
+    }
+  }
+
+  beginSession(payload?: Record<string, unknown>): void {
+    this.track('session_start', payload);
+  }
+
+  endSession(reason: string): void {
+    this.track('session_end', { reason });
   }
 
   private loadMemories(state: GameState): void {
@@ -1083,6 +1134,9 @@ export class SimBridge {
 
   private replaceState(next: GameState): void {
     this.state = next;
+    this.telemetry.bindSave(this.slot, next.seed);
+    this.telemetry.setDay(next.day);
+    this.lastTutorialStep = tutorialStepOf(next)?.step ?? -1;
     this.market = null;
     this.fishing = null;
     this.lantern = null;
@@ -1142,6 +1196,7 @@ export class SimBridge {
     }
     if (this.market && !this.market.finished) return fail('集市已经开始了');
     this.market = startMarketSession(this.state.seed, this.state.day);
+    this.track('festival_start', { kind: 'spring_market' });
     this.touch();
     return ok('春分集市开张！60 秒内跑完 5 个订单。');
   }
@@ -1189,6 +1244,7 @@ export class SimBridge {
     this.market = null;
     this.remember('laomai', 'npc_event', `春分集市收摊，农场主跑完了 ${reward.ordersDone} 个订单`, ['player']);
     this.storyEvent({ type: 'festival', festival: 'spring_market', day: this.state.day });
+    this.track('festival_end', { kind: 'spring_market', orders: reward.ordersDone });
     this.touch();
     this.save();
     return ok(
@@ -1230,6 +1286,7 @@ export class SimBridge {
     report.verdict = this.state.reputation.verdict;
     this.save();
     this.touch();
+    this.track('day_end', { day: this.state.day, gold: Math.round(this.state.gold), payout: report.payout });
     return report;
   }
 
@@ -1237,6 +1294,7 @@ export class SimBridge {
     this.processDayRoll();
     this.save();
     this.touch();
+    this.track('day_end', { day: this.state.day, gold: Math.round(this.state.gold), collapsed: true });
   }
 
   /** 日切：编年史 / 镇民评价 / 流言变异同步 / 错投的信推断 / 镇报 / 门廊 / 推断流言。 */
@@ -1245,7 +1303,7 @@ export class SimBridge {
     if (isChronicleDayAfter(day)) this.writeChronicles(day - 1);
     ensureLetterBook(this.state, npcs.map((npc) => npc.id));
     this.settleLetters(day);
-    syncBoard(this.state.board, this.state.rumors);
+    this.syncBoardWithTelemetry();
     this.state.reputation = computeReputation(
       this.state.rumors,
       this.allPlayerEvents(),
@@ -1291,7 +1349,7 @@ export class SimBridge {
     }
     if (broken.length > 0) {
       this.syncRumors();
-      syncBoard(this.state.board, this.state.rumors);
+      this.syncBoardWithTelemetry();
     }
   }
 
@@ -1381,6 +1439,7 @@ export class SimBridge {
     if (!slot) return fail('没有对应的种子');
     this.selectedSeed = slot.crop;
     this.touch();
+    this.noteTutorial();
     return ok(`切换到 ${cropName(slot.crop)} 种子（剩 ${slot.count}）`);
   }
 
@@ -1393,7 +1452,9 @@ export class SimBridge {
   }
 
   plant(x: number, y: number): ActionResult {
-    return this.apply(plantSeed(this.state, x, y, this.selectedSeed, this.region()));
+    const result = this.apply(plantSeed(this.state, x, y, this.selectedSeed, this.region()));
+    if (result.ok) this.telemetry.once('first_plant', { crop: this.selectedSeed ?? '' });
+    return result;
   }
 
   water(x: number, y: number): ActionResult {
@@ -1401,7 +1462,9 @@ export class SimBridge {
   }
 
   harvest(x: number, y: number): ActionResult {
-    return this.apply(harvestTile(this.state, x, y, this.region()));
+    const result = this.apply(harvestTile(this.state, x, y, this.region()));
+    if (result.ok) this.telemetry.once('first_harvest');
+    return result;
   }
 
   chop(x: number, y: number, kind: TileKind | undefined): ActionResult {
@@ -1442,7 +1505,15 @@ export class SimBridge {
 
   /** 空格：按目标格上下文决定 收获 / 锄地 / 播种。 */
   spaceAction(x: number, y: number, kind: TileKind | undefined): ActionResult {
-    return this.apply(spaceAction(this.state, x, y, kind, this.selectedSeed, this.region()));
+    // getTile 返回存档里的活对象，动作前先取布尔快照。
+    const hadCrop = Boolean(this.getTile(x, y).crop);
+    const result = this.apply(spaceAction(this.state, x, y, kind, this.selectedSeed, this.region()));
+    if (result.ok) {
+      const after = this.getTile(x, y);
+      if (hadCrop) this.telemetry.once('first_harvest');
+      else if (after.crop) this.telemetry.once('first_plant', { crop: after.crop.crop });
+    }
+    return result;
   }
 
   /** E 的第一优先：给已翻但未浇的地浇水。不在浇水范围时返回 null，交给交互。 */
@@ -1456,6 +1527,7 @@ export class SimBridge {
     if (result.ok) {
       this.touch();
       this.save();
+      this.noteTutorial();
     }
     return result;
   }
@@ -1473,7 +1545,9 @@ export class SimBridge {
   }
 
   acceptBoardQuest(id: string): ActionResult {
-    return this.apply(acceptBoardQuest(this.state, id));
+    const result = this.apply(acceptBoardQuest(this.state, id));
+    if (result.ok) this.track('quest_accept', { id });
+    return result;
   }
 
   boardQuestInfo(id: string = BOARD_QUEST_ID): BoardQuestInfo {
@@ -1491,6 +1565,7 @@ export class SimBridge {
     const npc = this.ensureNpc(def.giver);
     npc.hearts = Math.min(MAX_HEART, npc.hearts + def.rewardHearts);
     this.remember(def.giver, 'quest_done', `农场主交付了委托：${def.title}`, ['player']);
+    this.track('quest_done', { id, rewardGold: def.rewardGold });
     this.touch();
     this.save();
     return ok(
@@ -1643,6 +1718,7 @@ export class SimBridge {
     );
     this.observeAction('gift');
     this.storyEvent({ type: 'action', action: 'gift', day: this.state.day });
+    this.track('gift_sent', { npcId, item, correct: result.correct, hearts: result.hearts });
     this.touch();
     this.save();
     return ok(
@@ -1657,7 +1733,7 @@ export class SimBridge {
   seedRumor(input: CreateRumorInput): RumorRecord {
     const rumor = bookAddRumor(this.rumorBook, createRumor(input));
     this.syncRumors();
-    syncBoard(this.state.board, this.state.rumors);
+    this.syncBoardWithTelemetry();
     this.storyEvent({ type: 'rumor', claim: input.claim, day: this.state.day });
     return rumor;
   }
@@ -1671,7 +1747,7 @@ export class SimBridge {
     });
     if (next) {
       this.syncRumors();
-      syncBoard(this.state.board, this.state.rumors);
+      this.syncBoardWithTelemetry();
       this.storyEvent({ type: 'rumor', claim: next.claim, day: this.state.day });
     }
     return next;
@@ -1965,6 +2041,7 @@ export class SimBridge {
     if (this.festivalDoneToday()) return fail('河灯已经放完了');
     const npc = this.ensureNpc(npcId);
     this.lantern = startLantern(npcId, this.npcMotif(npcId), npc.hearts);
+    this.track('festival_start', { kind: 'summer_lantern' });
     this.touch();
     return ok(`听清了${npcName(npcId)}的三音动机，跟着按下对应的键`);
   }
@@ -1985,6 +2062,7 @@ export class SimBridge {
     const guests = npcs.map((npc) => ({ id: npc.id, dislikes: npc.tastes.dislikes }));
     this.feastPlan = feastPlan(this.state.seed, this.state.day, guests, this.rumors());
     this.feastSeating = {};
+    this.track('festival_start', { kind: 'autumn_feast' });
     this.touch();
     return ok('按流言给 12 个人排座');
   }
@@ -2026,6 +2104,7 @@ export class SimBridge {
       this.state,
       npcs.map((npc) => npc.id),
     );
+    this.track('festival_start', { kind: 'winter_vigil' });
     this.touch();
     return ok('每位居民念出自己的编年史，你来回应三个词');
   }
@@ -2066,6 +2145,7 @@ export class SimBridge {
     this.feastSeating = {};
     this.vigil = null;
     this.storyEvent({ type: 'festival', festival: kind, day: this.state.day });
+    this.track('festival_end', { kind, quality });
     this.touch();
     this.save();
     const name = kind === 'summer_lantern' ? '夏至河灯' : kind === 'autumn_feast' ? '秋分丰收宴' : '冬至守夜';
@@ -2212,7 +2292,7 @@ export class SimBridge {
     });
     rememberEvent(this.memoryFor(npcId), event, { ownerId: npcId, mention: true });
     this.syncMemories();
-    syncBoard(this.state.board, this.state.rumors);
+    this.syncBoardWithTelemetry();
     this.touch();
     this.save();
     return ok(`验证通过：「${card.claim}」写进了${npcName(npcId)}的钉选记忆（confidence 1.0，ttl +2）`);
@@ -2267,7 +2347,7 @@ export class SimBridge {
       bookAddRumor(this.rumorBook, rumor);
     }
     this.syncRumors();
-    syncBoard(this.state.board, this.state.rumors);
+    this.syncBoardWithTelemetry();
     this.touch();
     this.save();
     return witnesses;
@@ -2677,7 +2757,7 @@ export class SimBridge {
       chance: resolution.chance,
     });
     this.syncRumors();
-    syncBoard(this.state.board, this.state.rumors);
+    this.syncBoardWithTelemetry();
     this.touch();
     this.save();
     const label = DEFENSE_LABELS[action];
@@ -2713,6 +2793,7 @@ export class SimBridge {
         const result = await this.llmClient.chat(
           this.buildClientRequest(npcId, sanitizeInput(text, 120), 'defense'),
         );
+        this.track('llm_request', { kind: 'defense', ok: result.ok });
         if (result.ok && result.reply.defense) action = result.reply.defense;
       } catch {
         // 回退到关键词分类
@@ -2776,6 +2857,7 @@ export class SimBridge {
     } catch {
       result = { ok: false, reason: 'llm' };
     }
+    this.track('llm_request', { kind: 'chat', ok: result.ok });
     if (!result.ok) return fallback();
     const reply: ClientReply = result.reply;
     this.remember(npcId, 'player_said', `农场主说：${clean}`, ['player'], 0);
@@ -2797,7 +2879,7 @@ export class SimBridge {
         }),
       );
       this.syncRumors();
-      syncBoard(this.state.board, this.state.rumors);
+      this.syncBoardWithTelemetry();
       this.storyEvent({ type: 'rumor', claim: reply.rumor.claim, day: this.state.day });
     }
     if (reply.promise) this.recordPromise(npcId, reply.promise);
@@ -2818,6 +2900,7 @@ export class SimBridge {
     if (this.state.flags['tut_move']) return;
     this.state.flags['tut_move'] = 1;
     this.touch();
+    this.noteTutorial();
   }
 
   tutorial(): TutorialStep | null {
@@ -2838,8 +2921,9 @@ export class SimBridge {
     this.syncMemories();
     try {
       saveToStorage(asSaveStorage(this.storage), this.state, this.slot);
-    } catch {
-      // 存储配额或隐私模式：保持内存状态继续运行。
+    } catch (error) {
+      // 存储配额或隐私模式：保持内存状态继续运行，同时留下 save_failed 埋点。
+      this.telemetry.track('save_failed', { message: (error as Error).message });
     }
   }
 }

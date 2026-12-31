@@ -15,6 +15,8 @@ export interface DomExtra {
   playerX: number;
   playerY: number;
   npcs?: Record<string, DomNpcPosition>;
+  reducedMotion?: boolean;
+  waterFrame?: number;
 }
 
 export function syncDom(bridge: SimBridge, ui: UiState, extra: DomExtra): void {
@@ -119,5 +121,8 @@ export function syncDom(bridge: SimBridge, ui: UiState, extra: DomExtra): void {
   dataset.llmConfigured = bridge.llmConfigured() ? 'true' : 'false';
   dataset.llmUsed = String(bridge.llmUsed());
   dataset.llmRemaining = String(bridge.llmRemaining());
+  dataset.reducedMotion = extra.reducedMotion ? 'true' : 'false';
+  dataset.waterFrame = String(extra.waterFrame ?? 0);
+  dataset.telemetry = String(bridge.telemetry.count());
   dataset.ready = 'true';
 }

@@ -41,6 +41,7 @@ import { WINDOW_STATES } from '../sim/lights';
 import { playMotif, startBgm } from '../audio/synth';
 import type { Facing, RegionId, Season } from '../sim/state';
 import { syncDom } from '../ui/domState';
+import { syncA11y } from '../ui/a11y';
 import { SimBridge, type StorageLike } from '../ui/simBridge';
 import { openPanel, resetUiState, showToast, uiState } from '../ui/uiState';
 
@@ -65,6 +66,7 @@ export class WorldScene extends Phaser.Scene {
   private player!: Phaser.GameObjects.Image;
   private groundRT!: Phaser.GameObjects.RenderTexture;
   private waterG!: Phaser.GameObjects.Graphics;
+  private waterG2!: Phaser.GameObjects.Graphics;
   private cropRT!: Phaser.GameObjects.RenderTexture;
   private targetG!: Phaser.GameObjects.Graphics;
   private rainG!: Phaser.GameObjects.Graphics;
@@ -95,6 +97,8 @@ export class WorldScene extends Phaser.Scene {
   private lastCursor = 0;
   private stepCount = 0;
   private cropSig = '';
+  private perfFrames = 0;
+  private perfSince = 0;
 
   constructor() {
     super('World');
@@ -106,6 +110,11 @@ export class WorldScene extends Phaser.Scene {
       start: getRegionMap('farm').start,
     });
     this.registry.set('bridge', this.bridge);
+    this.bridge.beginSession({ slot: this.bridge.slot });
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', () => this.bridge.endSession('pagehide'));
+      window.addEventListener('beforeunload', () => this.bridge.track('quit'));
+    }
     resetUiState();
     this.transitioning = false;
     this.treeSprites = new Map();
@@ -116,6 +125,7 @@ export class WorldScene extends Phaser.Scene {
     // 地面与水
     this.groundRT = this.add.renderTexture(0, 0, WORLD_PX, WORLD_PX).setOrigin(0, 0).setDepth(0);
     this.waterG = this.add.graphics().setDepth(1);
+    this.waterG2 = this.add.graphics().setDepth(1).setVisible(false);
     this.cropRT = this.add.renderTexture(0, 0, WORLD_PX, WORLD_PX).setOrigin(0, 0).setDepth(5);
     this.targetG = this.add.graphics().setDepth(6);
     this.windowG = this.add.graphics().setDepth(7);
@@ -192,8 +202,11 @@ export class WorldScene extends Phaser.Scene {
       delay: 600,
       loop: true,
       callback: () => {
+        if (this.reducedMotion) return;
         this.waterFrame = 1 - this.waterFrame;
-        drawWaterFrame(this.waterG, this.map, this.waterFrame);
+        // 两帧水面在 loadRegion 时各画一次，这里只切可见性，不重画。
+        this.waterG.setVisible(this.waterFrame === 0);
+        this.waterG2.setVisible(this.waterFrame === 1);
         if (weatherOf(this.bridge.state) === 'rainy') {
           this.rainFrame = 1 - this.rainFrame;
           drawRain(this.rainG, this.rainFrame, 480, 270);
@@ -237,6 +250,11 @@ export class WorldScene extends Phaser.Scene {
         bridge: this.bridge,
         weatherForDay,
         teleport: (x: number, y: number) => this.teleport(x, y),
+        switchRegion: (target: RegionId, spawn?: { x: number; y: number }) => {
+          const result = this.bridge.switchRegion(target, spawn);
+          this.loadRegion(target, spawn ?? null, true);
+          return result;
+        },
       };
     }
 
@@ -294,7 +312,10 @@ export class WorldScene extends Phaser.Scene {
     this.lastSeason = seasonOfDay(this.bridge.state.day);
     this.cropSig = '';
     drawGround(this.groundRT, this.map, this.bridge.state, this.lastSeason, this.bridge.festivalToday());
-    drawWaterFrame(this.waterG, this.map, this.waterFrame);
+    drawWaterFrame(this.waterG, this.map, 0);
+    drawWaterFrame(this.waterG2, this.map, 1);
+    this.waterG.setVisible(this.waterFrame === 0);
+    this.waterG2.setVisible(this.waterFrame === 1);
     this.applySeasonTint();
     this.applyWeather();
     this.refreshWorld();
@@ -424,7 +445,25 @@ export class WorldScene extends Phaser.Scene {
     this.updateNpcs();
     this.updateTarget();
     this.panelSounds();
+    this.samplePerf();
     this.syncDom();
+    syncA11y(this.bridge, uiState);
+  }
+
+  /** 每 10 秒记一条 perf_sample（设计文档 §11.1 事件清单）。 */
+  private samplePerf(): void {
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this.perfFrames += 1;
+    if (this.perfSince === 0) {
+      this.perfSince = nowMs;
+      return;
+    }
+    const elapsed = nowMs - this.perfSince;
+    if (elapsed < 10_000) return;
+    const fps = (this.perfFrames * 1000) / elapsed;
+    this.bridge.track('perf_sample', { fps: Math.round(fps * 10) / 10 });
+    this.perfFrames = 0;
+    this.perfSince = nowMs;
   }
 
   private panelSounds(): void {
@@ -701,6 +740,8 @@ export class WorldScene extends Phaser.Scene {
       playerX: Math.round(this.px),
       playerY: Math.round(this.py),
       npcs: this.npcPositions,
+      reducedMotion: this.reducedMotion,
+      waterFrame: this.waterFrame,
     });
   }
 
@@ -911,6 +952,7 @@ export class WorldScene extends Phaser.Scene {
       ? this.bridge.nightSecret(npcId).message
       : due ?? this.bridge.npcLine(npcId, 'greet');
     uiState.dialog = { npcId, line };
+    this.bridge.track('npc_talk', { npcId });
     openPanel('dialog');
   }
 }

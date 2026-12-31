@@ -29,10 +29,14 @@
           animation: none;
         }
       }
+      #a11y-dialog [role='option']:focus-visible {
+        outline: 2px solid #b5322c;
+        outline-offset: 1px;
+      }
     </style>
   </head>
   <body>
-    <div id="game"></div>
+    <div id="game" tabindex="-1"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
