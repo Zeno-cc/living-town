@@ -66,6 +66,7 @@ export class WorldScene extends Phaser.Scene {
   private player!: Phaser.GameObjects.Image;
   private groundRT!: Phaser.GameObjects.RenderTexture;
   private waterG!: Phaser.GameObjects.Graphics;
+  private waterG2!: Phaser.GameObjects.Graphics;
   private cropRT!: Phaser.GameObjects.RenderTexture;
   private targetG!: Phaser.GameObjects.Graphics;
   private rainG!: Phaser.GameObjects.Graphics;
@@ -124,6 +125,7 @@ export class WorldScene extends Phaser.Scene {
     // 地面与水
     this.groundRT = this.add.renderTexture(0, 0, WORLD_PX, WORLD_PX).setOrigin(0, 0).setDepth(0);
     this.waterG = this.add.graphics().setDepth(1);
+    this.waterG2 = this.add.graphics().setDepth(1).setVisible(false);
     this.cropRT = this.add.renderTexture(0, 0, WORLD_PX, WORLD_PX).setOrigin(0, 0).setDepth(5);
     this.targetG = this.add.graphics().setDepth(6);
     this.windowG = this.add.graphics().setDepth(7);
@@ -202,7 +204,9 @@ export class WorldScene extends Phaser.Scene {
       callback: () => {
         if (this.reducedMotion) return;
         this.waterFrame = 1 - this.waterFrame;
-        drawWaterFrame(this.waterG, this.map, this.waterFrame);
+        // 两帧水面在 loadRegion 时各画一次，这里只切可见性，不重画。
+        this.waterG.setVisible(this.waterFrame === 0);
+        this.waterG2.setVisible(this.waterFrame === 1);
         if (weatherOf(this.bridge.state) === 'rainy') {
           this.rainFrame = 1 - this.rainFrame;
           drawRain(this.rainG, this.rainFrame, 480, 270);
@@ -308,7 +312,10 @@ export class WorldScene extends Phaser.Scene {
     this.lastSeason = seasonOfDay(this.bridge.state.day);
     this.cropSig = '';
     drawGround(this.groundRT, this.map, this.bridge.state, this.lastSeason, this.bridge.festivalToday());
-    drawWaterFrame(this.waterG, this.map, this.waterFrame);
+    drawWaterFrame(this.waterG, this.map, 0);
+    drawWaterFrame(this.waterG2, this.map, 1);
+    this.waterG.setVisible(this.waterFrame === 0);
+    this.waterG2.setVisible(this.waterFrame === 1);
     this.applySeasonTint();
     this.applyWeather();
     this.refreshWorld();

@@ -68,14 +68,16 @@ test('telemetry: 只在本地环形缓冲，含 session/tutorial/first_plant 并
   expect(gift[0]?.payload?.npcId).toBe('alan');
 
   // localStorage 环形缓冲与导出
-  const stored = await page.evaluate(() => {
+  const { stored, exported } = await page.evaluate(() => {
     const raw = localStorage.getItem('living-town:telemetry');
-    const exported = (window as unknown as TownWindow).__town.bridge.telemetry.exportJson();
-    return { stored: raw ? JSON.parse(raw).length : 0, exported: JSON.parse(exported).length };
+    const exportedJson = (window as unknown as TownWindow).__town.bridge.telemetry.exportJson();
+    return { stored: raw ? JSON.parse(raw).length : 0, exported: JSON.parse(exportedJson).length };
   });
   expect(stored).toBeGreaterThan(0);
   expect(stored).toBe(exported);
-  expect(Number(await attr(page, 'telemetry'))).toBeGreaterThanOrEqual(exported);
+  await expect
+    .poll(async () => Number(await attr(page, 'telemetry')))
+    .toBeGreaterThanOrEqual(exported);
 });
 
 test('telemetry: 可配置 POST /api/event，上报失败不影响本地', async ({ page }) => {

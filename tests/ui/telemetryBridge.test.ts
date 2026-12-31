@@ -72,6 +72,23 @@ describe('SimBridge 埋点接入', () => {
     expect(names(events).filter((n) => n === 'first_harvest')).toHaveLength(1);
   });
 
+  it('空格路径播种记 first_plant，不误记 first_harvest', () => {
+    const bridge = makeBridge();
+    expect(bridge.spaceAction(14, 47, 'soil').ok).toBe(true);
+    expect(bridge.selectSeedSlot(0).ok).toBe(true);
+    expect(bridge.spaceAction(14, 47, undefined).ok).toBe(true);
+    expect(names(bridge.telemetryEvents())).toContain('first_plant');
+    expect(names(bridge.telemetryEvents())).not.toContain('first_harvest');
+
+    const tile = bridge.state.tiles[47 * 64 + 14];
+    if (tile?.crop) {
+      tile.crop.stage = 4;
+      tile.crop.daysGrown = 3;
+    }
+    expect(bridge.spaceAction(14, 47, undefined).ok).toBe(true);
+    expect(names(bridge.telemetryEvents()).filter((n) => n === 'first_harvest')).toHaveLength(1);
+  });
+
   it('day_end 在 sleep 与强制昏倒时都记录', () => {
     const bridge = makeBridge();
     bridge.sleep();

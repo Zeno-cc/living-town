@@ -1505,14 +1505,13 @@ export class SimBridge {
 
   /** 空格：按目标格上下文决定 收获 / 锄地 / 播种。 */
   spaceAction(x: number, y: number, kind: TileKind | undefined): ActionResult {
-    const before = this.getTile(x, y);
+    // getTile 返回存档里的活对象，动作前先取布尔快照。
+    const hadCrop = Boolean(this.getTile(x, y).crop);
     const result = this.apply(spaceAction(this.state, x, y, kind, this.selectedSeed, this.region()));
     if (result.ok) {
       const after = this.getTile(x, y);
-      if (before.crop) this.telemetry.once('first_harvest');
-      else if (!before.crop && after.crop) {
-        this.telemetry.once('first_plant', { crop: after.crop.crop });
-      }
+      if (hadCrop) this.telemetry.once('first_harvest');
+      else if (after.crop) this.telemetry.once('first_plant', { crop: after.crop.crop });
     }
     return result;
   }
