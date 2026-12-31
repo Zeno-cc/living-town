@@ -100,6 +100,11 @@ export interface QuestState {
   state: QuestStatus;
 }
 
+export interface FundState {
+  donations: Record<string, number>;
+  built: string[];
+}
+
 export interface SaveV1 {
   version: 1;
   seed: number;
@@ -118,7 +123,29 @@ export interface SaveV1 {
   checksum: string;
 }
 
-export type GameState = SaveV1;
+/** v2 存档：M2 第一批新增窗灯已见记录、共建基金与留声机唱片。 */
+export interface SaveV2 {
+  version: 2;
+  seed: number;
+  day: GameDay;
+  minutes: number;
+  gold: number;
+  energy: number;
+  player: PlayerState;
+  tiles: Record<number, TileState>;
+  inventory: ItemStack[];
+  flags: Record<string, number>;
+  npcs: Record<string, NpcState>;
+  rumors: Rumor[];
+  quests: QuestState[];
+  lights: Record<string, number>;
+  fund: FundState;
+  records: string[];
+  savedAt: number;
+  checksum: string;
+}
+
+export type GameState = SaveV2;
 
 export interface SimSnapshot {
   day: GameDay;

@@ -76,12 +76,9 @@ export function isSolidAt(
 ): boolean {
   if (!inBounds(x, y)) return true;
   const base = map.tiles[mapIndex(x, y)];
-  if (
-    (base === 'tree' || base === 'stone') &&
-    state?.tiles?.[stateTileKey(map.region, x, y)]?.kind === 'grass'
-  ) {
-    return false;
-  }
+  const override = state?.tiles?.[stateTileKey(map.region, x, y)]?.kind;
+  if ((base === 'tree' || base === 'stone') && override === 'grass') return false;
+  if (base === 'water' && override === 'bridge') return false;
   return map.solid[mapIndex(x, y)] === 1;
 }
 
@@ -117,6 +114,12 @@ export const SCHEDULE_PLACES: Record<string, SchedulePlace> = {
   阿潮家: { region: 'river', x: 10, y: 18 },
   河岸: { region: 'river', x: 44, y: 30 },
   渡口: { region: 'river', x: 20, y: 50 },
+  药师家: { region: 'town', x: 38, y: 38 },
+  后山: { region: 'farm', x: 50, y: 22 },
+  驿舍: { region: 'town', x: 50, y: 56 },
+  镇长家: { region: 'town', x: 58, y: 52 },
+  告示板: { region: 'town', x: 34, y: 29 },
+  灯塔: { region: 'river', x: 54, y: 12 },
 };
 
 export function projectSchedulePosition(
@@ -256,6 +259,14 @@ function townTiles(): TileKind[] {
   for (let x = 42; x <= 52; x += 1) tiles[mapIndex(x, 46)] = 'path';
   for (let y = 32; y <= 48; y += 1) tiles[mapIndex(52, y)] = 'path';
   for (let x = 30; x <= 36; x += 1) tiles[mapIndex(x, 50)] = 'path';
+  // M2 新增三户：药师家、驿舍、镇长家
+  for (let y = 32; y <= 38; y += 1) tiles[mapIndex(38, y)] = 'path';
+  fillRect(tiles, 36, 38, 5, 1, 'path');
+  fillRect(tiles, 50, 48, 3, 1, 'path');
+  for (let y = 48; y <= 56; y += 1) tiles[mapIndex(50, y)] = 'path';
+  fillRect(tiles, 48, 56, 5, 1, 'path');
+  for (let x = 52; x <= 58; x += 1) tiles[mapIndex(x, 48)] = 'path';
+  fillRect(tiles, 56, 52, 5, 1, 'path');
   fillRect(tiles, 27, 27, 2, 1, 'flowerbed');
   fillRect(tiles, 33, 27, 2, 1, 'flowerbed');
   return tiles;
@@ -450,6 +461,9 @@ function buildTown(): WorldMapData {
     { id: 'stone-yard', label: '石坊', x: 48, y: 40, w: 7, h: 5, roof: '#4a4a52', wall: '#b0a898', doorX: 51, doorY: 45 },
     { id: 'man-house', label: '小满家', x: 30, y: 46, w: 5, h: 4, roof: '#7a4a3a', wall: '#c98f6a', doorX: 32, doorY: 50 },
     { id: 'post', label: '邮局', x: 56, y: 36, w: 6, h: 4, roof: '#3f7a5a', wall: '#d8c8a0', doorX: 59, doorY: 40 },
+    { id: 'bai-house', label: '药师家', x: 36, y: 34, w: 5, h: 4, roof: '#3f6a4a', wall: '#c98f6a', doorX: 38, doorY: 38 },
+    { id: 'axun-house', label: '驿舍', x: 48, y: 52, w: 5, h: 4, roof: '#7a4a3a', wall: '#c98f6a', doorX: 50, doorY: 56 },
+    { id: 'wenyuan-house', label: '镇长家', x: 56, y: 48, w: 5, h: 4, roof: '#24557a', wall: '#c98f6a', doorX: 58, doorY: 52 },
   ];
   const interactables: Interactable[] = [
     { id: 'board', kind: 'board', label: '告示板', x: 34, y: 29 },

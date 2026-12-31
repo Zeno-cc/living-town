@@ -9,6 +9,7 @@ import {
   SHOP_DISCOUNT_5,
 } from './constants';
 import { createRng, deriveSeed } from './rng';
+import { priceBiasFor, shopTraitFactor, type TraitNpcRef } from './traits';
 import type { CropId, GameState } from './state';
 
 export const SHOP_KEEPER_ID = 'zhoutang';
@@ -23,10 +24,16 @@ export function priceModifier(seed: number, day: number, crop: string): number {
   return 1 - PRICE_SWING + roll * PRICE_SWING * 2;
 }
 
+/** M09：年历给每种作物的年度价差（±20%）。 */
+export function yearPriceBias(seed: number, crop: CropId): number {
+  return priceBiasFor(seed)[crop];
+}
+
 export function sellPriceFor(state: GameState, item: string): number | null {
   if (!isCropId(item)) return null;
   const base = CROPS[item].price;
-  return Math.max(1, Math.round(base * priceModifier(state.seed, state.day, item)));
+  const year = yearPriceBias(state.seed, item);
+  return Math.max(1, Math.round(base * priceModifier(state.seed, state.day, item) * year));
 }
 
 export function discountRate(hearts: number): number {
@@ -39,7 +46,12 @@ export function shopDiscount(state: GameState): number {
   return discountRate(state.npcs[SHOP_KEEPER_ID]?.hearts ?? 0);
 }
 
-export function seedPriceFor(state: GameState, crop: CropId): number {
+export function seedPriceFor(
+  state: GameState,
+  crop: CropId,
+  keeper?: TraitNpcRef,
+): number {
   const base = CROPS[crop].seedPrice;
-  return Math.max(1, Math.floor(base * (1 - shopDiscount(state))));
+  const trait = keeper ? shopTraitFactor(state.seed, keeper) : 1;
+  return Math.max(1, Math.floor(base * (1 - shopDiscount(state)) * trait));
 }

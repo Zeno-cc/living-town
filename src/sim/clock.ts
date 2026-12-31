@@ -12,6 +12,7 @@ import { settleShipBox } from './economy';
 import { lateNightPenaltyFor, setLateNightPenalty } from './energy';
 import { growCrops } from './farming';
 import { applyWeather, weatherOf } from './weather';
+import { resetLights } from './lights';
 import type { GameState, ItemStack, Season, Weather } from './state';
 
 export interface DayReport {
@@ -48,6 +49,7 @@ export function endDay(state: GameState, options: { collapsed?: boolean } = {}):
   state.day += 1;
   state.minutes = DAY_START_MINUTES;
   applyWeather(state);
+  resetLights(state);
   setLateNightPenalty(state, penalty);
   state.energy = Math.max(0, MAX_ENERGY - penalty);
   return {

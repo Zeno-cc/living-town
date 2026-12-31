@@ -9,11 +9,24 @@ import type { CropId, GameState } from './state';
 export const FESTIVAL_FLAG_PREFIX = 'festival:done:';
 export const FESTIVAL_SCORE_FLAG = 'festival:score';
 
-export function festivalOfDay(day: number): 'spring_market' | null {
+export type FestivalId = 'spring_market' | 'summer_lantern' | 'autumn_feast' | 'winter_vigil';
+
+export const FESTIVAL_BY_SEASON: readonly FestivalId[] = [
+  'spring_market',
+  'summer_lantern',
+  'autumn_feast',
+  'winter_vigil',
+];
+
+export function festivalOfDay(day: number): FestivalId | null {
   const dayOfSeason = ((day - 1) % 28) + 1;
   const season = Math.floor((day - 1) / 28) % 4;
-  if (season === 0 && dayOfSeason === FESTIVAL.dayOfSeason) return 'spring_market';
-  return null;
+  if (dayOfSeason !== FESTIVAL.dayOfSeason) return null;
+  return FESTIVAL_BY_SEASON[season] ?? null;
+}
+
+export function festivalDayFor(season: number): number {
+  return season * 28 + FESTIVAL.dayOfSeason;
 }
 
 export function isFestivalDay(day: number): boolean {

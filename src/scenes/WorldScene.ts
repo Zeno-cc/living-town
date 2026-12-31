@@ -29,6 +29,8 @@ import {
 import { seasonOfDay } from '../sim/constants';
 import { regionOfState } from '../sim/regions';
 import { weatherForDay, weatherOf } from '../sim/weather';
+import { WINDOW_STATES } from '../sim/lights';
+import { playMotif, startBgm } from '../audio/synth';
 import type { Facing, RegionId, Season } from '../sim/state';
 import { syncDom } from '../ui/domState';
 import { SimBridge, type StorageLike } from '../ui/simBridge';
@@ -59,6 +61,7 @@ export class WorldScene extends Phaser.Scene {
   private dropsG!: Phaser.GameObjects.Graphics;
   private targetG!: Phaser.GameObjects.Graphics;
   private rainG!: Phaser.GameObjects.Graphics;
+  private windowG!: Phaser.GameObjects.Graphics;
   private treeSprites = new Map<number, Phaser.GameObjects.Image>();
   private buildingLabels: Phaser.GameObjects.Text[] = [];
   private npcSprites: Record<
@@ -105,6 +108,7 @@ export class WorldScene extends Phaser.Scene {
     this.cropG = this.add.graphics().setDepth(5);
     this.dropsG = this.add.graphics().setDepth(5);
     this.targetG = this.add.graphics().setDepth(6);
+    this.windowG = this.add.graphics().setDepth(7);
 
     // 玩家
     this.px = this.bridge.state.player.x * TILE + TILE / 2;
@@ -190,7 +194,7 @@ export class WorldScene extends Phaser.Scene {
     // 键盘
     const keyboard = this.input.keyboard!;
     this.keys = keyboard.addKeys(
-      'W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,E,ONE,TWO,TAB,I,ESC,ENTER,F1,F2',
+      'W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,E,ONE,TWO,TAB,I,ESC,ENTER,F1,F2,C,B,G,F',
     ) as KeyMap;
     keyboard.on('keydown', (event: KeyboardEvent) => {
       if (uiState.inputMode) {
@@ -284,7 +288,62 @@ export class WorldScene extends Phaser.Scene {
     this.applyWeather();
     this.refreshWorld();
     this.updateNpcs();
+    this.refreshWindows();
     this.lastTargetKey = -1;
+  }
+
+  /** M06：每户窗户按当天状态画 4 种样式；靠近时记进「已见窗灯」。 */
+  private refreshWindows(): void {
+    const g = this.windowG;
+    g.clear();
+    for (const npc of npcs) {
+      const building = this.map.buildings.find(
+        (b) => b.doorX === npc.home.x && b.doorY === npc.home.y,
+      );
+      if (!building) continue;
+      const state = this.bridge.windowState(npc.id);
+      const def = WINDOW_STATES[state];
+      const wx = (building.x + building.w - 2) * TILE + 6;
+      const wy = (building.y + 2) * TILE + 3;
+      g.fillStyle(Number.parseInt(def.color.slice(1), 16), 1);
+      g.fillRect(wx, wy, 5, 4);
+      g.lineStyle(1, 0x20141a, 1);
+      g.strokeRect(wx, wy, 5, 4);
+      if (state === 3) {
+        g.fillStyle(0xc8c0b0, 0.8);
+        g.fillRect(wx + 1, wy - 3, 3, 2);
+      }
+    }
+    if (this.regionId === 'town' && this.bridge.isBuilt('lamps')) {
+      const night = this.bridge.state.minutes >= 18 * 60;
+      for (const [lx, ly] of [
+        [32, 26],
+        [9, 32],
+        [43, 32],
+        [52, 32],
+      ]) {
+        const px = lx * TILE + 6;
+        const py = ly * TILE + 2;
+        g.fillStyle(0x4a3324, 1);
+        g.fillRect(px + 1, py, 2, 8);
+        g.fillStyle(night ? 0xffd54a : 0x8a7a5a, 1);
+        g.fillRect(px, py - 2, 4, 4);
+      }
+    }
+  }
+
+  private noteWindows(): void {
+    for (const npc of npcs) {
+      if (this.map.buildings.every((b) => !(b.doorX === npc.home.x && b.doorY === npc.home.y))) {
+        continue;
+      }
+      const dx = Math.abs(npc.home.x - this.bridge.state.player.x);
+      const dy = Math.abs(npc.home.y - this.bridge.state.player.y);
+      if (Math.max(dx, dy) > 8) continue;
+      const before = this.bridge.seenWindow(npc.id);
+      const after = this.bridge.seeWindow(npc.id);
+      if (before !== after) this.refreshWindows();
+    }
   }
 
   private applySeasonTint(): void {
@@ -329,6 +388,10 @@ export class WorldScene extends Phaser.Scene {
       this.setIdlePose();
     }
 
+    if (this.bridge.fishing?.active) this.bridge.fishingTick(safeDelta);
+    this.noteWindows();
+    const bgm = this.bridge.bgm();
+    if (bgm.layer) startBgm(bgm.layer, bgm.bpm);
     drawNightOverlay(this.nightOverlay, this.bridge.state.minutes);
     this.updateNpcs();
     this.updateTarget();
@@ -603,9 +666,24 @@ export class WorldScene extends Phaser.Scene {
     if (this.justDown('E')) this.doInteract();
     if (this.justDown('ONE')) this.selectSeed(0);
     if (this.justDown('TWO')) this.selectSeed(1);
-    if (this.justDown('TAB', 'I')) openPanel('backpack');
+    if (this.justDown('TAB')) openPanel('map');
+    if (this.justDown('I')) openPanel('backpack');
+    if (this.justDown('C')) openPanel('craft');
+    if (this.justDown('B')) openPanel('fund');
+    if (this.justDown('G')) openPanel('record');
+    if (this.justDown('F')) this.doFishing();
     if (this.justDown('F2')) openPanel('slots');
     if (this.justDown('F1')) openPanel('help');
+  }
+
+  private doFishing(): void {
+    if (this.bridge.fishing?.active) {
+      const result = this.bridge.fishingReel();
+      showToast(result.message, this.time.now);
+      return;
+    }
+    const result = this.bridge.startFishing();
+    showToast(result.message, this.time.now);
   }
 
   private handlePanelKeys(): void {
@@ -619,7 +697,12 @@ export class WorldScene extends Phaser.Scene {
       handlePanelKey('confirm', this.bridge, this.time.now);
     }
     if (this.justDown('ESC')) handlePanelKey('cancel', this.bridge, this.time.now);
-    if (this.justDown('TAB', 'I')) handlePanelKey('backpack', this.bridge, this.time.now);
+    if (this.justDown('TAB') && uiState.panel === 'backpack') {
+      handlePanelKey('backpack', this.bridge, this.time.now);
+    }
+    if (this.justDown('I') && (uiState.panel === 'map' || uiState.panel === 'backpack')) {
+      handlePanelKey('backpack', this.bridge, this.time.now);
+    }
   }
 
   private selectSeed(slot: number): void {
@@ -709,6 +792,11 @@ export class WorldScene extends Phaser.Scene {
         break;
       }
       case 'festival': {
+        const kind = this.bridge.festivalKind();
+        if (kind === 'summer_lantern' || kind === 'autumn_feast' || kind === 'winter_vigil') {
+          this.openRitual(kind);
+          break;
+        }
         const result = this.bridge.startMarket();
         showToast(result.message, this.time.now);
         break;
@@ -718,9 +806,33 @@ export class WorldScene extends Phaser.Scene {
     }
   }
 
+  private openRitual(kind: 'summer_lantern' | 'autumn_feast' | 'winter_vigil'): void {
+    if (kind === 'summer_lantern') {
+      const npcId = npcs[0]?.id ?? 'alan';
+      const result = this.bridge.startLantern(npcId);
+      showToast(result.message, this.time.now);
+      if (result.ok) openPanel('lantern');
+      return;
+    }
+    if (kind === 'autumn_feast') {
+      const result = this.bridge.startFeast();
+      showToast(result.message, this.time.now);
+      if (result.ok) openPanel('feast');
+      return;
+    }
+    const result = this.bridge.startVigil();
+    showToast(result.message, this.time.now);
+    if (result.ok) openPanel('vigil');
+  }
+
   private openDialog(npcId: string): void {
     this.bridge.meetNpc(npcId);
-    uiState.dialog = { npcId, line: this.bridge.npcLine(npcId, 'greet') };
+    playMotif(this.bridge.npcMotifHz(npcId), 'accordion');
+    const night = this.bridge.nightActive() && this.bridge.isNightWorker(npcId);
+    const line = night
+      ? this.bridge.nightSecret(npcId).message
+      : this.bridge.npcLine(npcId, 'greet');
+    uiState.dialog = { npcId, line };
     openPanel('dialog');
   }
 }

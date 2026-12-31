@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { MIGRATIONS, migrateChain, parseSave, SaveError } from '../../src/sim/save';
 import { registerMigrations } from '../../src/save/migrations';
 import { loadGame, saveGame, type StorageLike } from '../../src/save/storage';
-import type { SaveV1 } from '../../src/sim/state';
+import type { SaveV2, SaveV1 } from '../../src/sim/state';
 
 function readFixture(name: string): string {
   return readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8');
@@ -31,11 +31,22 @@ describe('migration chain', () => {
     expect(typeof MIGRATIONS[0]).toBe('function');
   });
 
-  it('migrates the frozen v0 fixture into a valid v1 save', () => {
+  it('migrates the frozen v0 fixture into a valid v2 save', () => {
     const raw = readFixture('save-v0.json');
     const migrated = parseSave(raw);
-    const fixtureV1 = JSON.parse(readFixture('save-v1.json')) as SaveV1;
-    expect(migrated).toEqual(fixtureV1);
+    const fixtureV2 = JSON.parse(readFixture('save-v2.json')) as SaveV2;
+    expect(migrated).toEqual(fixtureV2);
+  });
+
+  it('migrates the frozen v1 fixture into a valid v2 save', () => {
+    const raw = readFixture('save-v1.json');
+    const migrated = parseSave(raw);
+    const fixtureV2 = JSON.parse(readFixture('save-v2.json')) as SaveV2;
+    expect(migrated).toEqual(fixtureV2);
+  });
+
+  it('registers the v1 to v2 migration', () => {
+    expect(typeof MIGRATIONS[1]).toBe('function');
   });
 
   it('clamps v0 hour values into the day window', () => {
@@ -44,7 +55,7 @@ describe('migration chain', () => {
     expect(early.minutes).toBe(360);
     const late = parseSave(JSON.stringify({ ...base, hour: 30 }));
     expect(late.minutes).toBe(1440);
-    const nan = migrateChain({ ...base, hour: Number.NaN }) as SaveV1;
+    const nan = migrateChain({ ...base, hour: Number.NaN }) as SaveV2;
     expect(nan.minutes).toBe(360);
   });
 

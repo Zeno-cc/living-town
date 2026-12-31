@@ -391,6 +391,202 @@
         4,
         7
       ]
+    },
+    {
+      "id": "baizhi",
+      "name": "白芷",
+      "role": "药师",
+      "bio": "在后山采药，屋里常年飘着苦味。说话慢，答应的事从不忘，只是不爱答应人。",
+      "personality": {
+        "traits": [
+          "沉静",
+          "多疑",
+          "嘴硬"
+        ],
+        "flippable": [
+          {
+            "on": "沉静",
+            "off": "急躁"
+          },
+          {
+            "on": "多疑",
+            "off": "轻信"
+          },
+          {
+            "on": "嘴硬",
+            "off": "心软"
+          }
+        ],
+        "speech": "短句，先问来历再说事"
+      },
+      "tastes": {
+        "loves": [
+          "moonlight_grass"
+        ],
+        "likes": [
+          "dew_drop"
+        ],
+        "dislikes": [
+          "corn"
+        ]
+      },
+      "home": {
+        "x": 38,
+        "y": 38,
+        "place": "药师家"
+      },
+      "motif": [
+        3,
+        1,
+        -2
+      ]
+    },
+    {
+      "id": "axun",
+      "name": "阿迅",
+      "role": "邮局掌柜",
+      "bio": "管着镇邮局，脚程快，嘴也快。谁家的信他都记得，谁家的闲话他也记得。",
+      "personality": {
+        "traits": [
+          "嘴快",
+          "热心",
+          "马虎"
+        ],
+        "flippable": [
+          {
+            "on": "嘴快",
+            "off": "嘴严"
+          },
+          {
+            "on": "热心",
+            "off": "冷淡"
+          },
+          {
+            "on": "马虎",
+            "off": "仔细"
+          }
+        ],
+        "speech": "一句话里塞三件事"
+      },
+      "tastes": {
+        "loves": [
+          "strawberry"
+        ],
+        "likes": [
+          "parsnip"
+        ],
+        "dislikes": [
+          "moonlight_grass"
+        ]
+      },
+      "home": {
+        "x": 50,
+        "y": 56,
+        "place": "驿舍"
+      },
+      "motif": [
+        2,
+        -1,
+        3
+      ]
+    },
+    {
+      "id": "wenyuan",
+      "name": "闻远",
+      "role": "镇长",
+      "bio": "春分镇的镇长，管账本、贴告示、主持节日。说话四平八稳，心里有本明白账。",
+      "personality": {
+        "traits": [
+          "稳重",
+          "抠门",
+          "爱讲道理"
+        ],
+        "flippable": [
+          {
+            "on": "稳重",
+            "off": "冒失"
+          },
+          {
+            "on": "抠门",
+            "off": "大方"
+          },
+          {
+            "on": "爱讲道理",
+            "off": "懒得解释"
+          }
+        ],
+        "speech": "先说结论，再补一句理由"
+      },
+      "tastes": {
+        "loves": [
+          "pumpkin"
+        ],
+        "likes": [
+          "potato"
+        ],
+        "dislikes": [
+          "blueberry"
+        ]
+      },
+      "home": {
+        "x": 58,
+        "y": 52,
+        "place": "镇长家"
+      },
+      "motif": [
+        -3,
+        -1,
+        2
+      ]
+    },
+    {
+      "id": "age",
+      "name": "阿歌",
+      "role": "流浪诗人",
+      "bio": "在酒馆落脚，夜里去灯塔吹口琴。说的话半真半假，动机会先到，人后到。",
+      "personality": {
+        "traits": [
+          "散漫",
+          "敏感",
+          "口无遮拦"
+        ],
+        "flippable": [
+          {
+            "on": "散漫",
+            "off": "勤快"
+          },
+          {
+            "on": "敏感",
+            "off": "迟钝"
+          },
+          {
+            "on": "口无遮拦",
+            "off": "守口如瓶"
+          }
+        ],
+        "speech": "带比喻，句尾常有个吧"
+      },
+      "tastes": {
+        "loves": [
+          "dew_drop"
+        ],
+        "likes": [
+          "strawberry"
+        ],
+        "dislikes": [
+          "potato"
+        ]
+      },
+      "home": {
+        "x": 26,
+        "y": 15,
+        "place": "酒馆"
+      },
+      "motif": [
+        -1,
+        2,
+        4
+      ]
     }
   ]
 }

@@ -5,14 +5,14 @@ import type {
   NpcState,
   QuestState,
   Rumor,
-  SaveV1,
+  SaveV2,
   Sim,
   SimSnapshot,
   TileState,
 } from '../../src/sim/state';
 
 describe('state types', () => {
-  it('exposes a SaveV1 shape usable as GameState', () => {
+  it('exposes a SaveV2 shape usable as GameState', () => {
     const facing: Facing = 'down';
     const tile: TileState = {
       kind: 'soil',
@@ -35,8 +35,8 @@ describe('state types', () => {
     };
     const quest: QuestState = { id: 'q1', state: 'active' };
     const snapshot: SimSnapshot = { day: 1, minutes: 360, stateHash: '00000000' };
-    const state: SaveV1 = {
-      version: 1,
+    const state: SaveV2 = {
+      version: 2,
       seed: 1,
       day: 1,
       minutes: 360,
@@ -49,6 +49,9 @@ describe('state types', () => {
       npcs: { alan: npc },
       rumors: [rumor],
       quests: [quest],
+      lights: {},
+      fund: { donations: {}, built: [] },
+      records: [],
       savedAt: 0,
       checksum: '00000000',
     };

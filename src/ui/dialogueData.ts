@@ -12,6 +12,10 @@ export const NPC_INFO: Record<string, { name: string; title: string }> = {
   linyan: { name: '林砚', title: '镇上小学的老师' },
   shisan: { name: '石三', title: '修桥铺路的石匠' },
   xiaoman: { name: '小满', title: '跑遍全镇的邮差' },
+  baizhi: { name: '白芷', title: '后山采药的药师' },
+  axun: { name: '阿迅', title: '邮局掌柜' },
+  wenyuan: { name: '闻远', title: '春分镇的镇长' },
+  age: { name: '阿歌', title: '酒馆落脚的诗人口琴手' },
 };
 
 export const DIALOG_OPTIONS = ['问问镇上的事', '送点东西', '先走了', '自由输入…'] as const;
@@ -38,6 +42,14 @@ export function greeting(npcId: string, state: GameState): string {
         : `种子店 09:00 开门，防风草种子 ${CROPS.parsnip.seedPrice} 金币一包。`;
     case 'laomai':
       return '酒馆晚上才热闹，白天来做什么？';
+    case 'baizhi':
+      return '后山的药草不等人，有事快说。';
+    case 'axun':
+      return '有信没有？没有的话我这儿有新鲜事。';
+    case 'wenyuan':
+      return `第 ${state.day} 天了，账本我都记着呢。`;
+    case 'age':
+      return '这首还没写完，你来得正好吧。';
     default:
       return '你好。';
   }
