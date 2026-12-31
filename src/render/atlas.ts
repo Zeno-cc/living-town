@@ -12,6 +12,7 @@ export interface AtlasData {
   frames: Record<string, [number, number]>;
   charW: number;
   charH: number;
+  charFrames?: number;
   rows: Record<string, number>;
   dirs: string[];
 }
@@ -24,11 +25,14 @@ export function registerAtlas(scene: Phaser.Scene): void {
     if (!tiles.has(name)) tiles.add(name, 0, col * data.tile, row * data.tile, data.tile, data.tile);
   }
   const chars = scene.textures.get(CHARS_KEY);
+  const charFrames = data.charFrames ?? 2;
   for (const [id, row] of Object.entries(data.rows)) {
     data.dirs.forEach((dir, d) => {
-      for (const frame of [0, 1]) {
+      for (let frame = 0; frame < charFrames; frame += 1) {
         const name = `${id}-${dir}-${frame}`;
-        if (!chars.has(name)) chars.add(name, 0, (d * 2 + frame) * data.charW, row * data.charH, data.charW, data.charH);
+        if (!chars.has(name)) {
+          chars.add(name, 0, (d * charFrames + frame) * data.charW, row * data.charH, data.charW, data.charH);
+        }
       }
     });
   }

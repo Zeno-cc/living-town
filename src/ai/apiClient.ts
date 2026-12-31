@@ -3,6 +3,7 @@
 // 没有配置 VITE_API_URL 时默认走模板，零网络调用。
 
 import type { DefenseAction } from '../sim/state';
+import { purifySpeech } from '../sim/townlog';
 
 export const DEFAULT_TIMEOUT_MS = 3000;
 export const CLIENT_MAX_SAY = 160;
@@ -94,14 +95,9 @@ export function envApiBase(): string {
   return trimBase(meta.env?.VITE_API_URL ?? '');
 }
 
-/** 净化自由输入：NFC、去控制字符 / 零宽 / bidi、压缩空白、截断。 */
+/** 净化自由输入：与玩家话语入史共用同一套净化（NFC、去控制字符 / 零宽 / bidi、截断）。 */
 export function sanitizeInput(text: string, max = 120): string {
-  return text
-    .normalize('NFC')
-    .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u2064]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, max);
+  return purifySpeech(text, max);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

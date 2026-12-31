@@ -78,13 +78,22 @@ export function chronicleRefs(
 }
 
 function topEvent(bank: MemoryBank, day: number): WorldEvent | undefined {
-  const pinned = bank.pinned.slice().sort((a, b) => b.importance - a.importance)[0];
+  // taint 事件只作字面量，不进编年史（编年史会进 system prompt）。
+  const clean = (event: WorldEvent) => !event.taint;
+  const pinned = bank.pinned
+    .filter(clean)
+    .slice()
+    .sort((a, b) => b.importance - a.importance)[0];
   if (pinned) return pinned;
   const ephemeral = bank.episodic
+    .filter(clean)
     .slice()
     .sort((a, b) => decayedWeight(b, day) - decayedWeight(a, day))[0];
   if (ephemeral) return ephemeral;
-  return bank.eventLog.slice().sort((a, b) => b.importance - a.importance)[0];
+  return bank.eventLog
+    .filter(clean)
+    .slice()
+    .sort((a, b) => b.importance - a.importance)[0];
 }
 
 export function chronicleText(

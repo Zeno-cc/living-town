@@ -105,7 +105,9 @@ import {
   removeItem as inventoryRemove,
 } from '../sim/inventory';
 import {
+  consumeEventMention,
   createMemoryBank,
+  eventMentionLine,
   giveGift as socialGiveGift,
   makeEvent,
   rememberEvent,
@@ -113,18 +115,33 @@ import {
   type EventKind,
   type MemoryBank,
   type SocialState,
+  type WorldEvent,
 } from '../sim/npc';
 import { acceptQuest, canTurnIn, offerQuest, questStatus, turnIn, type QuestDef } from '../sim/quests';
 import {
   addRumor as bookAddRumor,
   createRumor,
   createRumorBook,
+  settleSeeds,
   spreadRumor as bookSpreadRumor,
   verifyRumor,
   type CreateRumorInput,
   type RumorBook,
   type RumorRecord,
+  type RumorSeed,
 } from '../sim/rumor';
+import {
+  SPEECH_IMPORTANCE,
+  purifySpeech,
+  shouldEscalateSpeech,
+  speechHitsKeyword,
+  thirdPersonSpeech,
+  toSpeechSeed,
+} from '../sim/townlog';
+import {
+  rollSpontaneousEvents,
+  spontaneousFlagKey,
+} from '../sim/spontaneous';
 import {
   calendarFor,
   calendarHeadline,
@@ -1303,6 +1320,8 @@ export class SimBridge {
     if (isChronicleDayAfter(day)) this.writeChronicles(day - 1);
     ensureLetterBook(this.state, npcs.map((npc) => npc.id));
     this.settleLetters(day);
+    this.settleRumors(day);
+    this.rollSpontaneous(day);
     this.syncBoardWithTelemetry();
     this.state.reputation = computeReputation(
       this.state.rumors,
@@ -1317,6 +1336,41 @@ export class SimBridge {
     this.settleInferred(day);
     this.settleCommitments(day);
     this.syncMemories();
+  }
+
+  /** 流言 3 跳必死：ttl 到 0 即出队，够格的沉淀进 townlog.seeds。 */
+  private settleRumors(day: number): void {
+    const added = settleSeeds(this.rumorBook, day);
+    if (added.length > 0) this.syncRumors();
+  }
+
+  /** 居民自发事件：日切按种子掷骰，写入事件（npc_event, importance 9）并挂 pendingMention。 */
+  private rollSpontaneous(day: number): void {
+    const flags = this.state.flags;
+    const keyed = (prefix: string) =>
+      Object.keys(flags)
+        .filter((key) => key.startsWith(prefix) && flags[key] > 0)
+        .map((key) => key.slice(prefix.length));
+    const events = rollSpontaneousEvents(
+      this.state.seed,
+      day,
+      npcs.map((npc) => ({ id: npc.id, name: npc.name })),
+      {
+        marriedPairs: keyed('spontaneous:married:'),
+        openedShops: keyed('spontaneous:shop:'),
+        leftTown: keyed('spontaneous:left:'),
+      },
+    );
+    for (const event of events) {
+      const flag = spontaneousFlagKey(event);
+      if (flag) flags[flag] = day;
+      for (const npcId of event.residents) {
+        this.remember(npcId, 'npc_event', event.text, event.residents, event.valence, false, undefined, {
+          mention: true,
+        });
+      }
+    }
+    if (events.length > 0) this.syncMemories();
   }
 
   /** M10：逾期未履行的承诺 −1 心，并生成 inferred 流言「他说话不算数」。 */
@@ -1671,7 +1725,8 @@ export class SimBridge {
     valence: -1 | 0 | 1 = 0,
     pin = false,
     importance?: number,
-  ): void {
+    options: { taint?: boolean; mention?: boolean } = {},
+  ): WorldEvent {
     this.eventSeq += 1;
     const event = makeEvent({
       seq: this.eventSeq,
@@ -1683,9 +1738,14 @@ export class SimBridge {
       valence,
       pin,
       importance,
+      taint: options.taint === true,
     });
-    rememberEvent(this.memoryFor(npcId), event, { ownerId: npcId });
+    rememberEvent(this.memoryFor(npcId), event, {
+      ownerId: npcId,
+      ...(options.mention ? { mention: true } : {}),
+    });
     this.syncMemories();
+    return event;
   }
 
   memory(): Record<string, MemoryBank> {
@@ -1795,6 +1855,12 @@ export class SimBridge {
       if (mention) {
         reply.say = chronicleMentionLine(mention, this.mentionEventText(bank, mention.refs));
         this.syncMemories();
+      } else {
+        const event = consumeEventMention(bank);
+        if (event) {
+          reply.say = eventMentionLine(event);
+          this.syncMemories();
+        }
       }
     }
     return reply;
@@ -2637,6 +2703,10 @@ export class SimBridge {
       'player_said',
       `农场主答应第${commitment.targetDay}天给${this.itemLabel(commitment.item)}`,
       ['player'],
+      0,
+      false,
+      undefined,
+      { taint: true },
     );
     this.touch();
     this.save();
@@ -2787,11 +2857,13 @@ export class SimBridge {
     ) {
       return fail('今天已经对这条流言辩解过了');
     }
-    let action = classifyDefenseText(text);
+    const clean = sanitizeInput(text, 120);
+    this.recordPlayerSpeech(npcId, clean);
+    let action = classifyDefenseText(clean);
     if (this.llmClient.configured && this.consumeLlmUse()) {
       try {
         const result = await this.llmClient.chat(
-          this.buildClientRequest(npcId, sanitizeInput(text, 120), 'defense'),
+          this.buildClientRequest(npcId, clean, 'defense'),
         );
         this.track('llm_request', { kind: 'defense', ok: result.ok });
         if (result.ok && result.reply.defense) action = result.reply.defense;
@@ -2800,6 +2872,91 @@ export class SimBridge {
       }
     }
     return this.defend(npcId, action);
+  }
+
+  // ── 玩家话语入史（设计文档 §7.8）──────────────────────
+
+  townlogSeeds(): RumorSeed[] {
+    return this.rumorBook.seeds.slice();
+  }
+
+  private findMemoryEvent(eventId: string): WorldEvent | undefined {
+    for (const bank of Object.values(this.memories)) {
+      const hit =
+        bank.eventLog.find((event) => event.id === eventId) ??
+        bank.pinned.find((event) => event.id === eventId) ??
+        bank.episodic.find((event) => event.id === eventId);
+      if (hit) return hit;
+    }
+    return undefined;
+  }
+
+  private escalateSpeech(event: WorldEvent, isPublic = false): boolean {
+    if (!shouldEscalateSpeech(event, this.state.memories, this.rumorBook.seeds, { isPublic })) {
+      return false;
+    }
+    this.rumorBook.seeds.push(toSpeechSeed(event));
+    return true;
+  }
+
+  /** 净化后以 taint:true 写入 events（第三人称字面量）；命中关键词立即升级。 */
+  recordPlayerSpeech(npcId: string, raw: string): WorldEvent | null {
+    const clean = purifySpeech(raw);
+    if (clean.length === 0) return null;
+    const event = this.remember(
+      npcId,
+      'player_said',
+      thirdPersonSpeech(clean),
+      ['player'],
+      0,
+      false,
+      undefined,
+      { taint: true },
+    );
+    if (speechHitsKeyword(clean) && event.importance >= SPEECH_IMPORTANCE) {
+      this.escalateSpeech(event);
+    }
+    return event;
+  }
+
+  /** 居民之间转述玩家的话；≥2 位居民转述后升级进 townlog.seeds。 */
+  retellPlayerSpeech(eventId: string, toNpcId: string): ActionResult {
+    const event = this.findMemoryEvent(eventId);
+    if (!event || event.kind !== 'player_said') return fail('没有这句可转述的话');
+    rememberEvent(this.memoryFor(toNpcId), event, { ownerId: toNpcId, mention: true });
+    this.syncMemories();
+    const escalated = this.escalateSpeech(event);
+    this.touch();
+    this.save();
+    return ok(
+      escalated
+        ? `${npcName(toNpcId)}把这话转述开了，写进了镇史`
+        : `${npcName(toNpcId)}听进了这句话`,
+    );
+  }
+
+  /** 玩家主动公开发言：全镇居民都听到，直接升级进 townlog.seeds。 */
+  publicSpeech(raw: string): ActionResult {
+    const clean = purifySpeech(raw);
+    if (clean.length === 0) return fail('没有内容');
+    this.eventSeq += 1;
+    const event = makeEvent({
+      seq: this.eventSeq,
+      day: this.state.day,
+      kind: 'player_said',
+      actor: 'player',
+      subjects: ['player'],
+      text: thirdPersonSpeech(clean),
+      taint: true,
+    });
+    for (const def of npcs) {
+      rememberEvent(this.memoryFor(def.id), event, { ownerId: def.id, mention: true });
+    }
+    this.syncMemories();
+    this.escalateSpeech(event, true);
+    this.touch();
+    this.save();
+    return ok(`你在镇上公开说了：${clean}`);
   }
 
   // LLM 自由输入
@@ -2817,6 +2974,8 @@ export class SimBridge {
       .slice()
       .sort((a, b) => b.confidence - a.confidence)[0];
     const hearts = npcState?.hearts ?? 0;
+    // taint 事件只作字面量，不进 system prompt（设计文档 §7.8）。
+    const speakable = (event: WorldEvent) => !event.taint;
     const compactState = buildCompactState({
       day: this.state.day,
       seasonName: SEASON_NAMES[seasonOfDay(this.state.day)],
@@ -2824,8 +2983,8 @@ export class SimBridge {
       npcName: def?.name ?? npcName(npcId),
       npcRole: def?.role ?? npcTitle(npcId),
       traits: this.npcTraits(npcId),
-      pinned: (bank?.pinned ?? []).map((event) => event.text),
-      episodic: (bank?.episodic ?? []).map((event) => event.text),
+      pinned: (bank?.pinned ?? []).filter(speakable).map((event) => event.text),
+      episodic: (bank?.episodic ?? []).filter(speakable).map((event) => event.text),
       reflections: (bank?.reflections ?? []).map((item) => item.text),
       chronicle: (bank?.chronicle ?? []).map((item) => item.text),
       hearts,
@@ -2850,6 +3009,8 @@ export class SimBridge {
     const clean = sanitizeInput(text, 120);
     const fallback = () => this.npcReply(npcId, 'inform', { day: this.state.day });
     if (clean.length === 0) return fallback();
+    // 玩家话语先入史：taint:true，只作字面量；模板路径同样记录。
+    this.recordPlayerSpeech(npcId, clean);
     if (!this.llmClient.configured || !this.consumeLlmUse()) return fallback();
     let result: ChatCallResult;
     try {
@@ -2860,7 +3021,6 @@ export class SimBridge {
     this.track('llm_request', { kind: 'chat', ok: result.ok });
     if (!result.ok) return fallback();
     const reply: ClientReply = result.reply;
-    this.remember(npcId, 'player_said', `农场主说：${clean}`, ['player'], 0);
     for (const line of reply.remember) {
       this.remember(npcId, 'player_said', line, ['player'], 0);
     }

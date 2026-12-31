@@ -208,7 +208,9 @@ export function settleSeeds(book: RumorBook, day: number): RumorSeed[] {
   const added: RumorSeed[] = [];
   const remaining: RumorRecord[] = [];
   for (const rumor of book.rumors) {
-    if (canSeed(rumor)) {
+    // 3 跳必死：ttl 归零就出队；够格的沉淀进 townlog.seeds，不够格的直接消失。
+    if (rumor.ttl <= 0) {
+      if (!canSeed(rumor)) continue;
       const seed: RumorSeed = {
         id: rumor.id,
         day,
@@ -220,9 +222,9 @@ export function settleSeeds(book: RumorBook, day: number): RumorSeed[] {
       };
       added.push(seed);
       book.seeds.push(seed);
-    } else {
-      remaining.push(rumor);
+      continue;
     }
+    remaining.push(rumor);
   }
   book.rumors = remaining;
   return added;

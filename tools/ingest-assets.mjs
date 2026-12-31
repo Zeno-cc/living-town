@@ -2,7 +2,7 @@
 // 用法：node tools/ingest-assets.mjs --src /tmp/kenney-dl
 //   --src 目录里放 5 个从 kenney.nl 下载的 zip：
 //     tiny-town.zip, tiny-farm.zip, rpg-audio.zip, interface-sounds.zip, music-jingles.zip
-// 脚本会：解包到临时目录 → 挑选 tile 合成图集 → 生成像素小人 4 方向 2 帧 → 拷入选中的音效
+// 脚本会：解包到临时目录 → 挑选 tile 合成图集 → 生成像素小人 4 方向 4 帧 → 拷入选中的音效
 // → 重写 ASSETS.md / CREDITS.md 的自动登记区。输出可复现，重复运行结果一致。
 
 import { execFileSync } from 'node:child_process';
@@ -50,7 +50,7 @@ const FRAMES = [
 const ATLAS_COLS = 16;
 const TILE = 16;
 
-// 像素小人：13 行（玩家 + 12 位居民），每行 4 方向 × 2 帧；帧 16×24。
+// 像素小人：13 行（玩家 + 12 位居民），每行 4 方向 × 4 帧；帧 16×24。
 const CHARS = [
   ['player', null],
   ['alan', '#f2a7b5'], ['suhe', '#8fbf5f'], ['zhoutang', '#3f8fb0'], ['laomai', '#e07a3a'],
@@ -320,9 +320,23 @@ function walkFrame(img) {
   return out;
 }
 
+function walkFrameLeft(img) {
+  const out = { width: img.width, height: img.height, data: Buffer.from(img.data) };
+  for (let y = 13; y <= 15; y += 1) {
+    for (let x = 0; x < 16; x += 1) {
+      setPx(out, x, y, 0, 0, 0, 0);
+      const src = x + 1;
+      if (src < 16) { const p = getPx(img, src, y); setPx(out, x, y, ...p, p[3]); }
+    }
+  }
+  return out;
+}
+
+const CHAR_FRAMES = 4;
+
 function buildChars(dirs) {
   const base = baseChar(dirs);
-  const W = DIRS.length * 2 * CHAR_W;
+  const W = DIRS.length * CHAR_FRAMES * CHAR_W;
   const H = CHARS.length * CHAR_H;
   const sheet = blank(W, H);
   const rows = {};
@@ -331,11 +345,12 @@ function buildChars(dirs) {
     const colored = recolorShirt({ width: 16, height: 16, data: Buffer.from(base.data) }, shirt);
     DIRS.forEach((dir, d) => {
       const v = dir === 'down' ? colored : dir === 'up' ? backView(colored) : sideView(colored, dir);
-      for (const frame of [0, 1]) {
-        const sprite = frame === 1 ? walkFrame(v) : v;
+      for (const frame of [0, 1, 2, 3]) {
+        // 4 帧循环：原地 → 迈右腿 → 原地 → 迈左腿。
+        const sprite = frame === 1 ? walkFrame(v) : frame === 3 ? walkFrameLeft(v) : v;
         const frameCanvas = blank(CHAR_W, CHAR_H);
         blit(frameCanvas, sprite, 0, CHAR_H - 16);
-        blit(sheet, frameCanvas, (d * 2 + frame) * CHAR_W, rowIndex * CHAR_H);
+        blit(sheet, frameCanvas, (d * CHAR_FRAMES + frame) * CHAR_W, rowIndex * CHAR_H);
       }
     });
   });
@@ -371,7 +386,7 @@ function updateDocs() {
 
   const assetRows = [
     `| public/assets/tiles.png | Kenney ${tilePacks}（挑选 tile 合成的 16×16 图集） | ${LICENSE} | 地面、建筑、作物四阶段、树石、装饰 tile |`,
-    `| public/assets/characters.png | Kenney Tiny Farm（tile_0108 改绘：换衣色、补背/侧视图与 2 帧行走） | ${LICENSE} | 玩家与 12 位居民像素小人（4 方向 × 2 帧，16×24） |`,
+    `| public/assets/characters.png | Kenney Tiny Farm（tile_0108 改绘：换衣色、补背/侧视图与 4 帧行走） | ${LICENSE} | 玩家与 12 位居民像素小人（4 方向 × 4 帧，16×24） |`,
     '| public/assets/atlas.json | 本项目生成（tiles.png / characters.png 帧索引） | CC0-1.0 | 图集帧名与行列映射 |',
   ];
   for (const [outName, pack] of AUDIO) {
@@ -382,7 +397,7 @@ function updateDocs() {
     '| 文件 | 素材 | 作者 | 来源 URL | 许可 | 修改说明 |',
     '| --- | --- | --- | --- | --- | --- |',
     `| public/assets/tiles.png | Kenney ${tilePacks} | Kenney (kenney.nl) | ${PACKS['tiny-town'].url} · ${PACKS['tiny-farm'].url} | ${LICENSE} | 从 132 个 tile 中挑选 60 个，重命名为语义帧并合成 16 列图集 |`,
-    `| public/assets/characters.png | Kenney Tiny Farm tile_0108 | Kenney (kenney.nl) | ${PACKS['tiny-farm'].url} | ${LICENSE} | 保留轮廓与比例；按角色替换衣色，补背面/侧面与 2 帧行走，统一 16×24 帧 |`,
+    `| public/assets/characters.png | Kenney Tiny Farm tile_0108 | Kenney (kenney.nl) | ${PACKS['tiny-farm'].url} | ${LICENSE} | 保留轮廓与比例；按角色替换衣色，补背面/侧面与 4 帧行走，统一 16×24 帧 |`,
     '| public/assets/atlas.json | 本项目脚本 tools/ingest-assets.mjs 生成 | — | 仓库内 | CC0-1.0 | 由入库脚本生成 |',
   ];
   for (const [outName, pack, rel, use] of AUDIO) {
@@ -424,7 +439,7 @@ function main() {
     writeFileSync(join(OUT, 'characters.png'), chars.png);
     writeFileSync(
       join(OUT, 'atlas.json'),
-      JSON.stringify({ tile: TILE, cols: ATLAS_COLS, frames: atlas.frames, charW: CHAR_W, charH: CHAR_H, rows: chars.rows, dirs: DIRS }),
+      JSON.stringify({ tile: TILE, cols: ATLAS_COLS, frames: atlas.frames, charW: CHAR_W, charH: CHAR_H, charFrames: CHAR_FRAMES, rows: chars.rows, dirs: DIRS }),
     );
     copyAudio(dirs);
     updateDocs();
