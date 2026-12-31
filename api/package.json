@@ -1,0 +1,26 @@
+{
+  "name": "living-town-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node --experimental-sqlite dist/index.js",
+    "test": "node --experimental-sqlite ./node_modules/vitest/vitest.mjs run",
+    "test:coverage": "node --experimental-sqlite ./node_modules/vitest/vitest.mjs run --coverage"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.13.7",
+    "hono": "4.6.14"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@vitest/coverage-v8": "^3.2.4",
+    "typescript": "5.7.2",
+    "vitest": "^3.2.4"
+  }
+}

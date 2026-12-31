@@ -15,7 +15,8 @@
     "e2e": "playwright test",
     "check:assets": "node tools/check-assets.mjs",
     "size:budget": "node tools/size-budget.mjs",
-    "ci:verify": "npm run test:coverage && npm run build && npm run check:assets && npm run size:budget"
+    "ci:verify": "npm run test:coverage && npm run build && npm run check:assets && npm run size:budget",
+    "api:test": "npm --prefix api test"
   },
   "dependencies": {
     "phaser": "4.3.0"
