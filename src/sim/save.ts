@@ -28,12 +28,12 @@ import type {
   NpcState,
   QuestStatus,
   Rumor,
-  SaveV3,
-  SaveV4,
+  RumorSeed,
+  SaveV5,
   TileState,
 } from './state';
 
-export const SAVE_VERSION = 4 as const;
+export const SAVE_VERSION = 5 as const;
 export const MAX_SAVE_BYTES = 256 * 1024;
 
 const FACINGS: readonly Facing[] = ['up', 'down', 'left', 'right'];
@@ -70,7 +70,7 @@ export function canonicalJson(value: unknown): string {
   return `{${parts.join(',')}}`;
 }
 
-export function computeChecksum(state: SaveV4): string {
+export function computeChecksum(state: SaveV5): string {
   const { checksum: _checksum, ...body } = state;
   return fnv1a(canonicalJson(body));
 }
@@ -127,6 +127,19 @@ function isNpcState(value: unknown): value is NpcState {
     isFiniteNumber(value.hearts) &&
     (value.lastGiftDay === undefined || isInteger(value.lastGiftDay)) &&
     (value.met === undefined || typeof value.met === 'boolean')
+  );
+}
+
+function isRumorSeed(value: unknown): value is RumorSeed {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'string' &&
+    isInteger(value.day) &&
+    typeof value.subject === 'string' &&
+    typeof value.claim === 'string' &&
+    isRecord(value.detail) &&
+    isFiniteNumber(value.confidence) &&
+    isStringArray(value.refs)
   );
 }
 
@@ -273,6 +286,7 @@ export function validateSave(raw: unknown): ValidationIssue[] {
   }
   validateM2Fields(raw, push);
   validateM2cFields(raw, push);
+  validateM4Fields(raw, push);
 
   return issues;
 }
@@ -421,11 +435,32 @@ function validateM2cFields(
   }
 }
 
+function validateM4Fields(
+  raw: Record<string, unknown>,
+  push: (path: string, message: string) => void,
+): void {
+  const townlog = raw.townlog;
+  if (!isRecord(townlog)) {
+    push('townlog', 'townlog must be an object');
+    return;
+  }
+  if (!Array.isArray(townlog.seeds) || !townlog.seeds.every(isRumorSeed)) {
+    push('townlog.seeds', 'townlog.seeds must be a RumorSeed array');
+  }
+  if (!isRecord(townlog.spreadLog)) {
+    push('townlog.spreadLog', 'townlog.spreadLog must be a record');
+  } else {
+    for (const [key, value] of Object.entries(townlog.spreadLog)) {
+      if (!isInteger(value)) push(`townlog.spreadLog.${key}`, 'spreadLog value must be an integer');
+    }
+  }
+}
+
 export type Migration = (raw: Record<string, unknown>) => Record<string, unknown>;
 
 export const MIGRATIONS: Record<number, Migration> = {};
 
-export function migrateChain(raw: unknown): SaveV4 {
+export function migrateChain(raw: unknown): SaveV5 {
   if (!isRecord(raw)) {
     throw new SaveError('save is not an object');
   }
@@ -450,15 +485,15 @@ export function migrateChain(raw: unknown): SaveV4 {
     }
     version = nextVersion;
   }
-  return data as unknown as SaveV4;
+  return data as unknown as SaveV5;
 }
 
-export function serializeSave(state: SaveV4): string {
-  const body: SaveV4 = { ...state, checksum: computeChecksum(state) };
+export function serializeSave(state: SaveV5): string {
+  const body: SaveV5 = { ...state, checksum: computeChecksum(state) };
   return JSON.stringify(body);
 }
 
-export function parseSave(text: string): SaveV4 {
+export function parseSave(text: string): SaveV5 {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -478,11 +513,11 @@ export function parseSave(text: string): SaveV4 {
   if (migrated.checksum !== expected) {
     throw new SaveError('save checksum mismatch');
   }
-  return migrated as unknown as SaveV4;
+  return migrated as unknown as SaveV5;
 }
 
-export function createNewSave(seed: number, savedAt: number): SaveV4 {
-  const state: SaveV4 = {
+export function createNewSave(seed: number, savedAt: number): SaveV5 {
+  const state: SaveV5 = {
     version: SAVE_VERSION,
     seed,
     day: STARTING_DAY,
@@ -514,6 +549,7 @@ export function createNewSave(seed: number, savedAt: number): SaveV4 {
     defense: { log: [] },
     story: createStoryState(),
     llm: { day: 0, used: 0 },
+    townlog: { seeds: [], spreadLog: {} },
     savedAt,
     checksum: '',
   };

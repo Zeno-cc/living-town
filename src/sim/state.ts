@@ -93,6 +93,27 @@ export interface Rumor {
   ttl: number;
   path: RumorHop[];
   refs: string[];
+  origin?: RumorOrigin;
+  believers?: string[];
+  importance?: number;
+  stale?: boolean;
+}
+
+/** 已沉淀进镇史的流言种子（townlog.seeds，设计文档 §7.5 / §7.8）。 */
+export interface RumorSeed {
+  id: string;
+  day: number;
+  subject: string;
+  claim: string;
+  detail: RumorDetail;
+  confidence: number;
+  refs: string[];
+}
+
+/** 镇史：沉淀的种子 + 每人每天最多传播 1 条流言的记账。 */
+export interface TownlogState {
+  seeds: RumorSeed[];
+  spreadLog: Record<string, number>;
 }
 
 export interface QuestState {
@@ -307,6 +328,12 @@ export interface SaveV4 extends Omit<SaveV3, 'version'> {
   llm: LlmUsage;
 }
 
+/** v5 存档：M4 收尾，镇史种子与流言传播记账落盘。 */
+export interface SaveV5 extends Omit<SaveV4, 'version'> {
+  version: 5;
+  townlog: TownlogState;
+}
+
 /** 存档里的记忆槽位（与 npc.MemoryBank 同形，避免 state ↔ npc 循环依赖）。 */
 export interface MemoryBankState {
   episodic: WorldEventState[];
@@ -360,7 +387,7 @@ export interface ChronicleState {
   refs: string[];
 }
 
-export type GameState = SaveV4;
+export type GameState = SaveV5;
 
 export interface SimSnapshot {
   day: GameDay;

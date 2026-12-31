@@ -194,3 +194,31 @@ export function spontaneousFlagKey(event: SpontaneousEvent): string | null {
   if (event.kind === 'leave_town') return `spontaneous:left:${event.residents[0]}`;
   return null;
 }
+
+/** 存档 flag 查询：要么按事件算键，要么按居民查是否已发生。 */
+export function spontaneousFlagged(
+  flags: Record<string, number>,
+  key: string,
+): boolean {
+  return (flags[key] ?? 0) > 0;
+}
+
+export function hasLeftTown(flags: Record<string, number>, npcId: string): boolean {
+  return spontaneousFlagged(flags, `spontaneous:left:${npcId}`);
+}
+
+export function hasOpenedShop(flags: Record<string, number>, npcId: string): boolean {
+  return spontaneousFlagged(flags, `spontaneous:shop:${npcId}`);
+}
+
+/** 新铺子的营业窗口：每天 10:00–15:00 在自家门口支摊。 */
+export const SHOP_WINDOW = { from: 600, to: 900, state: 'work' } as const;
+
+/** 新铺子即新营业点：按居民家位置固定落脚。 */
+export function shopSpot(home: { place: string; x: number; y: number }): {
+  place: string;
+  x: number;
+  y: number;
+} {
+  return { place: home.place, x: home.x, y: home.y };
+}

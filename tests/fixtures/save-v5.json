@@ -1,0 +1,154 @@
+{
+  "version": 5,
+  "seed": 2024,
+  "day": 3,
+  "minutes": 870,
+  "gold": 320,
+  "energy": 64,
+  "player": {
+    "x": 64,
+    "y": 64,
+    "facing": "down"
+  },
+  "tiles": {
+    "100": {
+      "tilled": true,
+      "watered": false,
+      "crop": {
+        "crop": "parsnip",
+        "stage": 1,
+        "daysGrown": 1
+      }
+    }
+  },
+  "inventory": [
+    {
+      "item": "parsnip_seed",
+      "count": 4
+    },
+    {
+      "item": "parsnip",
+      "count": 2
+    }
+  ],
+  "flags": {},
+  "npcs": {},
+  "rumors": [],
+  "quests": [],
+  "savedAt": 1700000000000,
+  "checksum": "4e8c0336",
+  "lights": {},
+  "fund": {
+    "donations": {},
+    "built": []
+  },
+  "records": [],
+  "memories": {},
+  "board": {
+    "cards": [],
+    "questions": []
+  },
+  "letters": {
+    "season": 0,
+    "day": 0,
+    "letters": []
+  },
+  "reputation": {
+    "score": 0,
+    "truth": 0,
+    "gap": 0,
+    "verdict": "大家对你没什么话说。",
+    "day": 0
+  },
+  "offline": {
+    "days": 0,
+    "lines": [],
+    "shown": true
+  },
+  "newspaper": null,
+  "porch": {
+    "resolved": false,
+    "choice": null,
+    "slip": false,
+    "knocked": false
+  },
+  "commitments": [],
+  "defense": {
+    "log": []
+  },
+  "story": {
+    "main": {
+      "A": {
+        "beats": 0,
+        "done": false,
+        "ending": "",
+        "choice": "",
+        "endedDay": 0
+      },
+      "B": {
+        "beats": 0,
+        "done": false,
+        "ending": "",
+        "choice": "",
+        "endedDay": 0
+      },
+      "C": {
+        "beats": 0,
+        "done": false,
+        "ending": "",
+        "choice": "",
+        "endedDay": 0
+      },
+      "D": {
+        "beats": 0,
+        "done": false,
+        "ending": "",
+        "choice": "",
+        "endedDay": 0
+      }
+    },
+    "short": {
+      "alan": {
+        "beats": 0,
+        "done": false
+      },
+      "suhe": {
+        "beats": 0,
+        "done": false
+      },
+      "xiaoman": {
+        "beats": 0,
+        "done": false
+      },
+      "shisan": {
+        "beats": 0,
+        "done": false
+      },
+      "axun": {
+        "beats": 0,
+        "done": false
+      },
+      "baizhi": {
+        "beats": 0,
+        "done": false
+      },
+      "wenyuan": {
+        "beats": 0,
+        "done": false
+      },
+      "linyan": {
+        "beats": 0,
+        "done": false
+      }
+    },
+    "notes": []
+  },
+  "llm": {
+    "day": 0,
+    "used": 0
+  },
+  "townlog": {
+    "seeds": [],
+    "spreadLog": {}
+  }
+}

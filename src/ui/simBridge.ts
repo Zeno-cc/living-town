@@ -120,6 +120,7 @@ import {
 import { acceptQuest, canTurnIn, offerQuest, questStatus, turnIn, type QuestDef } from '../sim/quests';
 import {
   addRumor as bookAddRumor,
+  canSpread,
   createRumor,
   createRumorBook,
   settleSeeds,
@@ -139,8 +140,13 @@ import {
   toSpeechSeed,
 } from '../sim/townlog';
 import {
+  SHOP_WINDOW,
+  hasLeftTown,
+  hasOpenedShop,
   rollSpontaneousEvents,
+  shopSpot,
   spontaneousFlagKey,
+  type SpontaneousEvent,
 } from '../sim/spontaneous';
 import {
   calendarFor,
@@ -293,7 +299,16 @@ import {
   slipNotes,
   slipText,
 } from '../sim/porch';
-import { createScheduleRunner, nodeIndexAt, nodesForDay, type Position, type ScheduleRunner } from '../sim/schedule';
+import {
+  createScheduleRunner,
+  nodeIndexAt,
+  nodesForDay,
+  overlayNode,
+  resolvePosition,
+  type Position,
+  type ScheduleNode,
+  type ScheduleRunner,
+} from '../sim/schedule';
 import { getRegionMap, isSolidAt, projectSchedulePosition } from '../render/worldMap';
 import type {
   CropDef,
@@ -757,7 +772,45 @@ export function shipAll(state: GameState): ActionResult {
 const DEFAULT_BOARD_TITLE = '给酒馆送 2 个防风草';
 export const BOARD_QUEST_ID = 'board_1';
 
+export const SHOP_BOARD_PREFIX = 'shop_';
+
+/** 开店居民的公告板委托 id：新铺子开张，按口味挑一样作物摆柜台。 */
+export function shopBoardId(npcId: string): string {
+  return `${SHOP_BOARD_PREFIX}${npcId}`;
+}
+
+function shopBoardDef(state: GameState, id: string): QuestDef | null {
+  const npcId = id.slice(SHOP_BOARD_PREFIX.length);
+  const def = npcs.find((npc) => npc.id === npcId);
+  if (!def) return null;
+  const loved = def.tastes.loves.find((item) => (CROP_IDS as readonly string[]).includes(item));
+  const item = loved ?? 'parsnip';
+  const name = npcName(npcId);
+  return {
+    id,
+    title: `${name}新铺子的开张订单`,
+    summary: `${name}的新铺子开张了，要 2 个${cropName(item as CropId)}摆上柜台。`,
+    giver: npcId,
+    item,
+    count: 2,
+    rewardGold: 120,
+    rewardHearts: 1,
+  };
+}
+
+/** 已开店且委托还没做完的居民。 */
+export function shopBoardIds(state: GameState): string[] {
+  return npcs
+    .filter((npc) => hasOpenedShop(state.flags, npc.id))
+    .map((npc) => shopBoardId(npc.id))
+    .filter((id) => questStatus(state.quests, id) !== 'done');
+}
+
 function boardDef(state: GameState, id: string): QuestDef {
+  if (id.startsWith(SHOP_BOARD_PREFIX)) {
+    const shop = shopBoardDef(state, id);
+    if (shop) return shop;
+  }
   if (id === BOARD_QUEST_ID) {
     // 告示板首条委托固定为数据表第一条，沿用 board_1 的存档 id。
     const base = quests[0];
@@ -812,6 +865,8 @@ export function dailyBoardQuestId(state: GameState): string {
 }
 
 export function boardSlots(state: GameState): string[] {
+  const shops = shopBoardIds(state);
+  if (shops.length > 0) return [BOARD_QUEST_ID, shops[0]];
   const daily = dailyBoardQuestId(state);
   return daily === BOARD_QUEST_ID ? [BOARD_QUEST_ID] : [BOARD_QUEST_ID, daily];
 }
@@ -904,10 +959,10 @@ export function loadOrCreate(
 function toRumorRecord(rumor: Rumor): RumorRecord {
   return {
     ...rumor,
-    origin: 'observed',
-    believers: [rumor.source],
-    importance: 7,
-    stale: false,
+    origin: rumor.origin ?? 'observed',
+    believers: rumor.believers ? rumor.believers.slice() : [rumor.source],
+    importance: rumor.importance ?? 7,
+    stale: rumor.stale ?? false,
   };
 }
 
@@ -957,7 +1012,7 @@ export class SimBridge {
     });
     this.telemetry.bindSave(this.slot, state.seed);
     this.telemetry.setDay(state.day);
-    this.rumorBook = createRumorBook(state.rumors.map(toRumorRecord));
+    this.rumorBook = this.rumorBookFrom(state);
     this.loadMemories(state);
     syncBoard(state.board, state.rumors);
     this.lastTutorialStep = tutorialStepOf(state)?.step ?? -1;
@@ -1164,7 +1219,7 @@ export class SimBridge {
     this.memories = {};
     this.giftCounts = {};
     this.eventSeq = 0;
-    this.rumorBook = createRumorBook(next.rumors.map(toRumorRecord));
+    this.rumorBook = this.rumorBookFrom(next);
     this.loadMemories(next);
     syncBoard(next.board, next.rumors);
     this.touch();
@@ -1320,6 +1375,7 @@ export class SimBridge {
     if (isChronicleDayAfter(day)) this.writeChronicles(day - 1);
     ensureLetterBook(this.state, npcs.map((npc) => npc.id));
     this.settleLetters(day);
+    this.settleSpread(day);
     this.settleRumors(day);
     this.rollSpontaneous(day);
     this.syncBoardWithTelemetry();
@@ -1344,6 +1400,34 @@ export class SimBridge {
     if (added.length > 0) this.syncRumors();
   }
 
+  /** 每人每天最多传播 1 条流言：把自己信的流言说给另一位在镇居民。 */
+  private settleSpread(day: number): void {
+    const active = npcs.filter((npc) => !this.hasLeftTown(npc.id)).map((npc) => npc.id);
+    if (active.length < 2) return;
+    let changed = false;
+    for (const npcId of active) {
+      if (!canSpread(this.rumorBook, npcId, day)) continue;
+      const holding = this.rumorBook.rumors
+        .filter(
+          (rumor) =>
+            rumor.ttl > 0 &&
+            rumor.path.every((hop) => hop.day !== day) &&
+            (rumor.source === npcId || rumor.believers.includes(npcId)),
+        )
+        .sort((a, b) => b.confidence - a.confidence || (a.id < b.id ? -1 : 1));
+      const rumor = holding[0];
+      if (!rumor) continue;
+      const rng = createRng(deriveSeed(this.state.seed, `spread:${day}:${npcId}`), 'spread');
+      const others = active.filter((id) => id !== npcId);
+      const fresh = others.filter((id) => !rumor.believers.includes(id));
+      const pool = fresh.length > 0 ? fresh : others;
+      const target = pool[rng.int(0, pool.length - 1)];
+      const next = bookSpreadRumor(this.rumorBook, { rumorId: rumor.id, from: npcId, to: target, day });
+      if (next) changed = true;
+    }
+    if (changed) this.syncRumors();
+  }
+
   /** 居民自发事件：日切按种子掷骰，写入事件（npc_event, importance 9）并挂 pendingMention。 */
   private rollSpontaneous(day: number): void {
     const flags = this.state.flags;
@@ -1364,13 +1448,60 @@ export class SimBridge {
     for (const event of events) {
       const flag = spontaneousFlagKey(event);
       if (flag) flags[flag] = day;
+      if (event.kind === 'wedding') {
+        // 全镇 12 人各写一条 pin，人人都会提起这桩喜事。
+        for (const def of npcs) {
+          this.remember(def.id, 'npc_event', event.text, event.residents, event.valence, true, undefined, {
+            mention: true,
+          });
+        }
+        continue;
+      }
+      if (event.kind === 'leave_town') {
+        // 离镇者从日程里消失；留下的人各记一条并挂 pendingMention。
+        const leaver = event.residents[0];
+        for (const def of npcs) {
+          this.remember(
+            def.id,
+            'npc_event',
+            event.text,
+            event.residents,
+            event.valence,
+            def.id !== leaver,
+            undefined,
+            { mention: true },
+          );
+        }
+        continue;
+      }
       for (const npcId of event.residents) {
         this.remember(npcId, 'npc_event', event.text, event.residents, event.valence, false, undefined, {
           mention: true,
         });
       }
+      if (event.kind === 'quarrel') this.broadcastQuarrel(event, day);
     }
     if (events.length > 0) this.syncMemories();
+  }
+
+  /** 吵架：两位当事人各播一次，流言路径记下谁传给谁。 */
+  private broadcastQuarrel(event: SpontaneousEvent, day: number): void {
+    const [first, second] = event.residents;
+    if (!first || !second) return;
+    const id = `quarrel:${day}:${first}:${second}`;
+    const rumor = createRumor({
+      id,
+      subject: first,
+      claim: event.text,
+      valence: event.valence,
+      origin: 'observed',
+      source: first,
+      ttl: 2,
+    });
+    if (bookAddRumor(this.rumorBook, rumor) !== rumor) return;
+    bookSpreadRumor(this.rumorBook, { rumorId: id, from: first, to: second, day });
+    bookSpreadRumor(this.rumorBook, { rumorId: id, from: second, to: first, day });
+    this.syncRumors();
   }
 
   /** M10：逾期未履行的承诺 −1 心，并生成 inferred 流言「他说话不算数」。 */
@@ -1669,12 +1800,38 @@ export class SimBridge {
 
   npcPosition(npcId: string): Position | null {
     if (!schedules.npcs[npcId]) return null;
+    if (this.hasLeftTown(npcId)) return null;
     let runner = this.runners[npcId];
     if (!runner) {
       runner = createScheduleRunner(schedules, npcId);
       this.runners[npcId] = runner;
     }
-    return runner.positionAt(this.state.day, this.state.minutes);
+    if (!this.hasOpenedShop(npcId)) return runner.positionAt(this.state.day, this.state.minutes);
+    const nodes = overlayNode(runner.nodesForDay(this.state.day), this.shopNodeFor(npcId));
+    return resolvePosition(nodes, this.state.minutes, schedules.moveMinutesPerTile);
+  }
+
+  /** 离镇居民：存档 flag 记着就不再出现在日程里，重启后仍然有效。 */
+  hasLeftTown(npcId: string): boolean {
+    return hasLeftTown(this.state.flags, npcId);
+  }
+
+  hasOpenedShop(npcId: string): boolean {
+    return hasOpenedShop(this.state.flags, npcId);
+  }
+
+  /** 开店后的营业节点：10:00–15:00 在自家门口支摊。 */
+  private shopNodeFor(npcId: string): ScheduleNode {
+    const def = npcs.find((npc) => npc.id === npcId);
+    const spot = shopSpot(def?.home ?? { place: '广场', x: 32, y: 30 });
+    return {
+      from: SHOP_WINDOW.from,
+      to: SHOP_WINDOW.to,
+      state: SHOP_WINDOW.state,
+      place: spot.place,
+      x: spot.x,
+      y: spot.y,
+    };
   }
 
   private ensureNpc(npcId: string): NpcState {
@@ -1813,6 +1970,18 @@ export class SimBridge {
     return next;
   }
 
+  /** 读档：流言队列、镇史种子与传播记账一起从存档恢复（v5 起落盘）。 */
+  private rumorBookFrom(state: GameState): RumorBook {
+    const book = createRumorBook(state.rumors.map(toRumorRecord));
+    book.seeds = (state.townlog?.seeds ?? []).map((seed) => ({
+      ...seed,
+      detail: { ...seed.detail },
+      refs: seed.refs.slice(),
+    }));
+    book.spreadLog = { ...(state.townlog?.spreadLog ?? {}) };
+    return book;
+  }
+
   private syncRumors(): void {
     this.state.rumors = this.rumorBook.rumors.map((rumor) => ({
       id: rumor.id,
@@ -1825,7 +1994,19 @@ export class SimBridge {
       ttl: rumor.ttl,
       path: rumor.path.map((hop) => ({ ...hop })),
       refs: rumor.refs.slice(),
+      origin: rumor.origin,
+      believers: rumor.believers.slice(),
+      importance: rumor.importance,
+      stale: rumor.stale,
     }));
+    this.state.townlog = {
+      seeds: this.rumorBook.seeds.map((seed) => ({
+        ...seed,
+        detail: { ...seed.detail },
+        refs: seed.refs.slice(),
+      })),
+      spreadLog: { ...this.rumorBook.spreadLog },
+    };
   }
 
   npcReply(
@@ -2632,7 +2813,10 @@ export class SimBridge {
       this.save();
       return ok(`${npcName(npcId)}压低声音：「石三反对修桥，谁说都不听。」`);
     }
-    const known = this.state.rumors[0];
+    const holding = this.rumorBook.rumors
+      .filter((rumor) => rumor.source === npcId || rumor.believers.includes(npcId))
+      .sort((a, b) => b.confidence - a.confidence || (a.id < b.id ? -1 : 1));
+    const known = holding[0] ?? this.state.rumors[0];
     if (known) {
       return ok(`${npcName(npcId)}：「听说${known.claim}。」`);
     }

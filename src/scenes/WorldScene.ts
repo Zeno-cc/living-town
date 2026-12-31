@@ -7,7 +7,7 @@ import {
   drawGround,
   drawNightOverlay,
   drawRain,
-  drawWaterFrame,
+  drawWaterLayer,
   roofRowsFor,
   seasonTint,
 } from '../render/draw';
@@ -66,8 +66,8 @@ export class WorldScene extends Phaser.Scene {
   private keys!: KeyMap;
   private player!: Phaser.GameObjects.Image;
   private groundRT!: Phaser.GameObjects.RenderTexture;
-  private waterG!: Phaser.GameObjects.Graphics;
-  private waterG2!: Phaser.GameObjects.Graphics;
+  private waterRT!: Phaser.GameObjects.RenderTexture;
+  private waterRT2!: Phaser.GameObjects.RenderTexture;
   private cropRT!: Phaser.GameObjects.RenderTexture;
   private targetG!: Phaser.GameObjects.Graphics;
   private rainG!: Phaser.GameObjects.Graphics;
@@ -125,8 +125,12 @@ export class WorldScene extends Phaser.Scene {
 
     // 地面与水
     this.groundRT = this.add.renderTexture(0, 0, WORLD_PX, WORLD_PX).setOrigin(0, 0).setDepth(0);
-    this.waterG = this.add.graphics().setDepth(1);
-    this.waterG2 = this.add.graphics().setDepth(1).setVisible(false);
+    this.waterRT = this.add.renderTexture(0, 0, WORLD_PX, WORLD_PX).setOrigin(0, 0).setDepth(1);
+    this.waterRT2 = this.add
+      .renderTexture(0, 0, WORLD_PX, WORLD_PX)
+      .setOrigin(0, 0)
+      .setDepth(1)
+      .setVisible(false);
     this.cropRT = this.add.renderTexture(0, 0, WORLD_PX, WORLD_PX).setOrigin(0, 0).setDepth(5);
     this.targetG = this.add.graphics().setDepth(6);
     this.windowG = this.add.graphics().setDepth(7);
@@ -206,8 +210,8 @@ export class WorldScene extends Phaser.Scene {
         if (this.reducedMotion) return;
         this.waterFrame = 1 - this.waterFrame;
         // 两帧水面在 loadRegion 时各画一次，这里只切可见性，不重画。
-        this.waterG.setVisible(this.waterFrame === 0);
-        this.waterG2.setVisible(this.waterFrame === 1);
+        this.waterRT.setVisible(this.waterFrame === 0);
+        this.waterRT2.setVisible(this.waterFrame === 1);
         if (weatherOf(this.bridge.state) === 'rainy') {
           this.rainFrame = 1 - this.rainFrame;
           drawRain(this.rainG, this.rainFrame, 480, 270);
@@ -313,10 +317,10 @@ export class WorldScene extends Phaser.Scene {
     this.lastSeason = seasonOfDay(this.bridge.state.day);
     this.cropSig = '';
     drawGround(this.groundRT, this.map, this.bridge.state, this.lastSeason, this.bridge.festivalToday());
-    drawWaterFrame(this.waterG, this.map, 0);
-    drawWaterFrame(this.waterG2, this.map, 1);
-    this.waterG.setVisible(this.waterFrame === 0);
-    this.waterG2.setVisible(this.waterFrame === 1);
+    drawWaterLayer(this.waterRT, this.map, 0);
+    drawWaterLayer(this.waterRT2, this.map, 1);
+    this.waterRT.setVisible(this.waterFrame === 0);
+    this.waterRT2.setVisible(this.waterFrame === 1);
     this.applySeasonTint();
     this.applyWeather();
     this.refreshWorld();
@@ -627,10 +631,18 @@ export class WorldScene extends Phaser.Scene {
   private updateNpcs(): void {
     for (const npc of npcs) {
       const sched = this.bridge.npcPosition(npc.id);
-      if (!sched) continue;
+      const entry = this.npcSprites[npc.id];
+      if (!sched) {
+        // 离镇的居民不在日程里：渲染消失，也不能再被搭话。
+        delete this.npcPositions[npc.id];
+        if (entry) {
+          entry.sprite.setVisible(false);
+          entry.label.setVisible(false);
+        }
+        continue;
+      }
       const spot = projectSchedulePosition(sched.place, sched.x, sched.y);
       const cur = this.npcPositions[npc.id];
-      const entry = this.npcSprites[npc.id];
       if (!cur || cur.x !== spot.x || cur.y !== spot.y || cur.region !== spot.region) {
         this.npcPositions[npc.id] = { x: spot.x, y: spot.y, region: spot.region };
         if (entry) {

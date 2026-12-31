@@ -1,11 +1,11 @@
-// 地面、建筑用 Kenney CC0 tile 图集绘制；水面动画、雨、夜色仍用 Graphics。
+// 地面、建筑、水面都用 Kenney CC0 tile 图集绘制；雨、夜色仍用 Graphics。
 
 import Phaser from 'phaser';
 import { regionTiles } from '../sim/regions';
 import type { CropId, GameState, RegionId, Season } from '../sim/state';
 import type { SimBridge } from '../ui/simBridge';
 import { TILES_KEY } from './atlas';
-import { PALETTE, SEASON_TINTS, seasonGrass, hex } from './palette';
+import { SEASON_TINTS, seasonGrass, hex } from './palette';
 import {
   MAP_SIZE,
   TILE,
@@ -15,16 +15,6 @@ import {
   type BuildingDef,
   type WorldMapData,
 } from './worldMap';
-
-const C = {
-  grassDark: hex(PALETTE.grass[0]),
-  grass: hex(PALETTE.grass[1]),
-  grassLight: hex(PALETTE.grass[2]),
-  waterDark: hex(PALETTE.water[0]),
-  water: hex(PALETTE.water[1]),
-  waterLight: hex(PALETTE.water[2]),
-  waterFoam: hex(PALETTE.water[3]),
-};
 
 const GRASS_FRAMES = ['grass0', 'grass1', 'farmGrass0', 'farmGrass1', 'farmGrass2'];
 const DIRT_FRAMES = ['dirt0', 'dirt1', 'dirt2', 'dirt3'];
@@ -182,39 +172,24 @@ export function drawGround(
   rt.render();
 }
 
-/** 水面：底色 + 岸线 + 2 帧波光。每帧整片重画。 */
-export function drawWaterFrame(
-  g: Phaser.GameObjects.Graphics,
+/** 水面两帧：Kenney Tiny Town 的水面 tile。每帧整片 stamp 一次，之后只切显隐。 */
+export const WATER_FRAMES = ['waterA', 'waterB'] as const;
+
+export function drawWaterLayer(
+  rt: Phaser.GameObjects.RenderTexture,
   map: WorldMapData,
   frame: number,
 ): void {
-  g.clear();
-  const shift = frame === 0 ? 0 : 4;
+  rt.clear();
+  const stamp = stamper(rt);
+  const name = WATER_FRAMES[frame % WATER_FRAMES.length];
   for (let y = 0; y < MAP_SIZE; y += 1) {
     for (let x = 0; x < MAP_SIZE; x += 1) {
       if (map.tiles[mapIndex(x, y)] !== 'water') continue;
-      const px = x * TILE;
-      const py = y * TILE;
-      const h = hash2(x, y);
-      const edge = map.tiles[mapIndex(x, y - 1)] !== 'water';
-      const left = x > 0 && map.tiles[mapIndex(x - 1, y)] !== 'water';
-      const right = x < MAP_SIZE - 1 && map.tiles[mapIndex(x + 1, y)] !== 'water';
-      const bottom = y < MAP_SIZE - 1 && map.tiles[mapIndex(x, y + 1)] !== 'water';
-      g.fillStyle(C.water, 1);
-      g.fillRect(px, py, TILE, TILE);
-      g.fillStyle(C.waterDark, 0.75);
-      g.fillRect(px, py + TILE - 3, TILE, 3);
-      g.fillStyle(C.waterLight, 1);
-      if (edge) g.fillRect(px, py, TILE, 1);
-      if (left) g.fillRect(px, py, 1, TILE);
-      if (right) g.fillRect(px + TILE - 1, py, 1, TILE);
-      if (bottom) g.fillRect(px, py + TILE - 1, TILE, 1);
-      g.fillStyle(C.waterFoam, 0.55);
-      const wx = px + ((h % 8) + shift) % 12;
-      const wy = py + 4 + ((h >>> 4) % 7);
-      g.fillRect(wx, wy, 4, 1);
+      stamp(name, x * TILE, y * TILE);
     }
   }
+  rt.render();
 }
 
 function dropFrame(item: string): string {

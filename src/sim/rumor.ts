@@ -2,7 +2,9 @@
 // 每条流言有跳数 ttl、置信度衰减、detail 变异、信使名单与沉淀条件。
 
 import { RUMOR } from './constants';
-import type { Rumor, RumorDetail, RumorHop, RumorOrigin } from './state';
+import type { Rumor, RumorDetail, RumorHop, RumorOrigin, RumorSeed } from './state';
+
+export type { RumorSeed } from './state';
 
 export const ORIGIN_CONFIDENCE: Record<RumorOrigin, number> = {
   observed: RUMOR.observedConfidence,
@@ -35,16 +37,6 @@ export interface CreateRumorInput {
   confidence?: number;
   importance?: number;
   believers?: string[];
-}
-
-export interface RumorSeed {
-  id: string;
-  day: number;
-  subject: string;
-  claim: string;
-  detail: RumorDetail;
-  confidence: number;
-  refs: string[];
 }
 
 export interface RumorBook {

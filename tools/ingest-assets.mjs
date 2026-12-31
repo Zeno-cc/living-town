@@ -38,6 +38,7 @@ const FRAMES = [
   ['door', 'tiny-town', 86], ['window', 'tiny-town', 84], ['sign', 'tiny-town', 83],
   ['planks', 'tiny-town', 81], ['fence', 'tiny-town', 82],
   ['farmGrass0', 'tiny-farm', 105], ['farmGrass1', 'tiny-farm', 106], ['farmGrass2', 'tiny-farm', 107],
+  ['waterA', 'tiny-town', 49], ['waterB', 'tiny-town', 50],
   ['soil', 'tiny-farm', 0], ['soilWet', 'tiny-farm', 1], ['stone', 'tiny-farm', 77],
   ['sunflower', 'tiny-farm', 83], ['crate', 'tiny-farm', 35], ['branch', 'tiny-farm', 26],
   ['parsnip0', 'tiny-farm', 4], ['parsnip1', 'tiny-farm', 5], ['parsnip2', 'tiny-farm', 6], ['parsnip3', 'tiny-farm', 8],

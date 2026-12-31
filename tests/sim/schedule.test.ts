@@ -6,6 +6,7 @@ import {
   findNpcSchedule,
   nodeIndexAt,
   nodesForDay,
+  overlayNode,
   resolvePosition,
   validateScheduleNodes,
 } from '../../src/sim/schedule';
@@ -288,5 +289,27 @@ describe('custom table', () => {
     expect(runner.positionAt(1, 410)).toMatchObject({ x: 1, state: 'moveTo' });
     expect(runner.positionAt(1, 419)).toMatchObject({ x: 1, state: 'moveTo' });
     expect(runner.positionAt(1, 420)).toMatchObject({ x: 2, state: 'work' });
+  });
+});
+
+describe('overlayNode', () => {
+  it('cuts a business window into the day and keeps the schedule valid', () => {
+    const base = [
+      node({ from: DAY_START_MINUTES, to: 600, state: 'idle', x: 0, y: 0 }),
+      node({ from: 600, to: 1020, state: 'work', x: 3, y: 0 }),
+      node({ from: 1020, to: DAY_END_MINUTES, state: 'social', x: 1, y: 1 }),
+    ];
+    const shop = node({ from: 600, to: 900, state: 'work', x: 5, y: 5, place: '新铺子' });
+    const merged = overlayNode(base, shop);
+    expect(validateScheduleNodes(merged)).toEqual([]);
+    expect(merged.map((entry) => [entry.from, entry.to])).toEqual([
+      [DAY_START_MINUTES, 600],
+      [600, 900],
+      [900, 1020],
+      [1020, DAY_END_MINUTES],
+    ]);
+    expect(merged[1].place).toBe('新铺子');
+    expect(resolvePosition(merged, 720, 2).place).toBe('新铺子');
+    expect(resolvePosition(merged, 960, 2).x).toBe(3);
   });
 });

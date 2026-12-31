@@ -83,6 +83,31 @@ describe(`sim:season（seed=${SEED}, assert-mention=${ASSERT_MENTION}）`, () =>
     }
   });
 
+  it('keeps every day <= 7 / importance >= 7 event referenced by a chronicle at day 112', () => {
+    const bridge = makeBridge();
+    sleepTo(bridge, 112);
+    expect(bridge.state.day).toBe(112);
+
+    const early = new Map<string, { day: number; importance: number }>();
+    for (const bank of Object.values(bridge.memory())) {
+      for (const event of bank.eventLog) {
+        if (event.day <= 7 && event.importance >= 7) {
+          early.set(event.id, { day: event.day, importance: event.importance });
+        }
+      }
+    }
+    expect(early.size).toBeGreaterThan(0);
+
+    const refs = new Set<string>();
+    for (const bank of Object.values(bridge.memory())) {
+      for (const entry of bank.chronicle) {
+        for (const ref of entry.refs) refs.add(ref);
+      }
+    }
+    const missing = [...early.keys()].filter((id) => !refs.has(id));
+    expect(missing).toEqual([]);
+  });
+
   it('replays day 28 / 29 / 35 / 112 identically for the same seed', () => {
     const a = makeBridge();
     const b = makeBridge();
