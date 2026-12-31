@@ -1,6 +1,6 @@
 // UI 面板共享状态：WorldScene 负责键盘与写入，UIScene 只负责按 version 重绘。
 
-export type PanelId = 'none' | 'backpack' | 'dialog' | 'board' | 'shop' | 'help';
+export type PanelId = 'none' | 'backpack' | 'dialog' | 'board' | 'shop' | 'help' | 'slots';
 
 export interface DialogState {
   npcId: string;
@@ -16,6 +16,7 @@ export interface UiState {
   toast: string;
   toastUntil: number;
   version: number;
+  pendingReload: boolean;
 }
 
 export const uiState: UiState = {
@@ -27,6 +28,7 @@ export const uiState: UiState = {
   toast: '',
   toastUntil: 0,
   version: 0,
+  pendingReload: false,
 };
 
 export function bumpUi(): void {
@@ -64,5 +66,6 @@ export function resetUiState(): void {
   uiState.inputText = '';
   uiState.toast = '';
   uiState.toastUntil = 0;
+  uiState.pendingReload = false;
   bumpUi();
 }

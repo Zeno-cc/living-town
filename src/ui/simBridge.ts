@@ -3,21 +3,45 @@
 // 存档走 src/save/storage.ts（内部 parseSave / serializeSave）。
 
 import { templateReply, type TemplateInput, type TemplateReply } from '../ai/template';
-import { crops, npcs, prices, quests, schedules } from '../data';
+import { crops, npcs, quests, schedules } from '../data';
 import { npcName } from './dialogueData';
 import { advanceMinutes as simAdvanceMinutes, sleep as simSleep } from '../sim/clock';
 import {
   CROP_IDS,
   DAY_END_MINUTES,
   ENERGY_COST,
+  FESTIVAL,
   GAME_MINUTES_PER_REAL_MS,
-  MAP_W,
   MAX_HEART,
   PLAYER_START,
+  REGION_SIZE,
   SHIP_BOX,
   SHOP,
+  SAVE_SLOTS,
 } from '../sim/constants';
-import { isShipBoxOpen, isShopOpen, quotePrice, shipItem } from '../sim/economy';
+import { isShipBoxOpen, isShopOpen, shipItem } from '../sim/economy';
+import {
+  applyFestivalReward,
+  deliverAt,
+  festivalOfDay,
+  festivalDone,
+  isFestivalPaused,
+  marketProgress,
+  marketReward,
+  nextOrder,
+  startMarket as startMarketSession,
+  tickMarket,
+  type MarketSession,
+} from '../sim/festival';
+import { seedPriceFor, sellPriceFor, shopDiscount } from '../sim/pricing';
+import { deriveSeed, createRng } from '../sim/rng';
+import {
+  REGION_NAMES,
+  regionOfState,
+  regionTileKey,
+  setRegionOfState,
+} from '../sim/regions';
+import { weatherOf } from '../sim/weather';
 import { spendEnergy } from '../sim/energy';
 import {
   harvest as farmingHarvest,
@@ -61,14 +85,21 @@ import type {
   CropState,
   GameState,
   NpcState,
+  RegionId,
   Rumor,
   TileKind,
   TileState,
+  Weather,
 } from '../sim/state';
 import {
   SAVE_KEY,
+  isValidSlot,
   loadGame,
+  readActiveSlot,
   saveGame as saveToStorage,
+  slotSummary,
+  writeActiveSlot,
+  type SlotSummary,
   type StorageLike as SaveStorageLike,
 } from '../save/storage';
 
@@ -136,9 +167,13 @@ function ok(message: string): ActionResult {
   return { ok: true, message };
 }
 
-// 存档 key = y * MAP_W + x（设计文档 §9.3；SaveV1 校验按 MAP_TILE_COUNT 限界）。
-export function tileIndex(x: number, y: number): number {
-  return y * MAP_W + x;
+// 存档 key = region * 4096 + y * 64 + x（设计文档 §9.3；SaveV1 校验按 MAP_TILE_COUNT 限界）。
+export function tileIndex(region: RegionId, x: number, y: number): number {
+  return regionTileKey(region, x, y);
+}
+
+export function regionSize(): number {
+  return REGION_SIZE;
 }
 
 export function stageFor(crop: CropId, daysGrown: number): CropState['stage'] {
@@ -184,9 +219,10 @@ export function tillTile(
   x: number,
   y: number,
   kind: TileKind | undefined,
+  region: RegionId = 'farm',
 ): ActionResult {
   if (kind !== 'soil') return fail('这里不能锄地');
-  const index = tileIndex(x, y);
+  const index = tileIndex(region, x, y);
   const tile = state.tiles[index];
   if (tile?.tilled) return fail('这块地已经翻过了');
   if (state.energy < ENERGY_COST.hoe) return fail('体力不足');
@@ -200,8 +236,9 @@ export function plantSeed(
   x: number,
   y: number,
   crop: CropId | null,
+  region: RegionId = 'farm',
 ): ActionResult {
-  const index = tileIndex(x, y);
+  const index = tileIndex(region, x, y);
   const tile = state.tiles[index];
   if (!tile?.tilled) return fail('先用空格锄地');
   if (tile.crop) return fail('这里已经种了东西');
@@ -212,8 +249,13 @@ export function plantSeed(
   return ok(`种下了 ${cropName(crop)}`);
 }
 
-export function waterTile(state: GameState, x: number, y: number): ActionResult {
-  const index = tileIndex(x, y);
+export function waterTile(
+  state: GameState,
+  x: number,
+  y: number,
+  region: RegionId = 'farm',
+): ActionResult {
+  const index = tileIndex(region, x, y);
   const tile = state.tiles[index];
   if (!tile?.tilled) return fail('这里不用浇水');
   if (tile.watered) return fail('已经浇过水了');
@@ -223,8 +265,13 @@ export function waterTile(state: GameState, x: number, y: number): ActionResult 
   return ok('浇了水');
 }
 
-export function harvestTile(state: GameState, x: number, y: number): ActionResult {
-  const index = tileIndex(x, y);
+export function harvestTile(
+  state: GameState,
+  x: number,
+  y: number,
+  region: RegionId = 'farm',
+): ActionResult {
+  const index = tileIndex(region, x, y);
   const tile = state.tiles[index];
   if (!tile?.crop) return fail('这里没有作物');
   const def = cropDef(tile.crop.crop);
@@ -247,43 +294,64 @@ export const TREE_DROP_COUNT = 2;
 export const STONE_DROP_COUNT = 1;
 export const STONE_ENERGY = 2;
 
-function dropKey(x: number, y: number, item: string): string {
-  return `${DROP_PREFIX}${x},${y}:${item}`;
+function dropKey(region: RegionId, x: number, y: number, item: string): string {
+  return `${DROP_PREFIX}${region}:${x},${y}:${item}`;
 }
 
-export function parseDropKey(key: string): { x: number; y: number; item: string } | null {
+export function parseDropKey(
+  key: string,
+): { region: RegionId; x: number; y: number; item: string } | null {
   if (!key.startsWith(DROP_PREFIX)) return null;
   const body = key.slice(DROP_PREFIX.length);
-  const first = body.indexOf(',');
-  const second = body.indexOf(':', first + 1);
+  const colon = body.indexOf(':');
+  if (colon < 0) return null;
+  const region = body.slice(0, colon);
+  if (region !== 'farm' && region !== 'town' && region !== 'shop' && region !== 'tavern' &&
+      region !== 'river' && region !== 'square') {
+    return null;
+  }
+  const rest = body.slice(colon + 1);
+  const first = rest.indexOf(',');
+  const second = rest.indexOf(':', first + 1);
   if (first < 0 || second < 0) return null;
-  const x = Number(body.slice(0, first));
-  const y = Number(body.slice(first + 1, second));
-  const item = body.slice(second + 1);
+  const x = Number(rest.slice(0, first));
+  const y = Number(rest.slice(first + 1, second));
+  const item = rest.slice(second + 1);
   if (!Number.isInteger(x) || !Number.isInteger(y) || item.length === 0) return null;
-  return { x, y, item };
+  return { region: region as RegionId, x, y, item };
 }
 
 export interface DropEntry {
+  region: RegionId;
   x: number;
   y: number;
   item: string;
   count: number;
 }
 
-export function dropsOn(state: GameState, x: number, y: number): DropEntry[] {
+export function dropsOn(
+  state: GameState,
+  x: number,
+  y: number,
+  region: RegionId = 'farm',
+): DropEntry[] {
   const out: DropEntry[] = [];
   for (const [key, count] of Object.entries(state.flags)) {
     if (count <= 0) continue;
     const parsed = parseDropKey(key);
-    if (!parsed || parsed.x !== x || parsed.y !== y) continue;
+    if (!parsed || parsed.region !== region || parsed.x !== x || parsed.y !== y) continue;
     out.push({ ...parsed, count });
   }
   return out;
 }
 
-export function isCleared(state: GameState, x: number, y: number): boolean {
-  return state.tiles[tileIndex(x, y)]?.kind === 'grass';
+export function isCleared(
+  state: GameState,
+  x: number,
+  y: number,
+  region: RegionId = 'farm',
+): boolean {
+  return state.tiles[tileIndex(region, x, y)]?.kind === 'grass';
 }
 
 export function itemName(item: string): string {
@@ -299,15 +367,16 @@ export function chopTree(
   x: number,
   y: number,
   kind: TileKind | undefined,
+  region: RegionId = 'farm',
 ): ActionResult {
   if (kind !== 'tree') return fail('这里没有树');
-  if (isCleared(state, x, y)) return fail('这棵树已经砍过了');
+  if (isCleared(state, x, y, region)) return fail('这棵树已经砍过了');
   if (state.energy < ENERGY_COST.chop) return fail('体力不足');
   if (!spendEnergy(state, ENERGY_COST.chop)) return fail('体力不足');
-  const tile = state.tiles[tileIndex(x, y)] ?? {};
+  const tile = state.tiles[tileIndex(region, x, y)] ?? {};
   tile.kind = 'grass';
-  state.tiles[tileIndex(x, y)] = tile;
-  const key = dropKey(x, y, WOOD_ITEM);
+  state.tiles[tileIndex(region, x, y)] = tile;
+  const key = dropKey(region, x, y, WOOD_ITEM);
   state.flags[key] = (state.flags[key] ?? 0) + TREE_DROP_COUNT;
   return ok(`砍倒了树，掉下 ${itemName(WOOD_ITEM)} ×${TREE_DROP_COUNT}`);
 }
@@ -317,26 +386,32 @@ export function clearStone(
   x: number,
   y: number,
   kind: TileKind | undefined,
+  region: RegionId = 'farm',
 ): ActionResult {
   if (kind !== 'stone') return fail('这里没有石头');
-  if (isCleared(state, x, y)) return fail('这块石头已经清掉了');
+  if (isCleared(state, x, y, region)) return fail('这块石头已经清掉了');
   if (state.energy < STONE_ENERGY) return fail('体力不足');
   if (!spendEnergy(state, STONE_ENERGY)) return fail('体力不足');
-  const tile = state.tiles[tileIndex(x, y)] ?? {};
+  const tile = state.tiles[tileIndex(region, x, y)] ?? {};
   tile.kind = 'grass';
-  state.tiles[tileIndex(x, y)] = tile;
-  const key = dropKey(x, y, STONE_ITEM);
+  state.tiles[tileIndex(region, x, y)] = tile;
+  const key = dropKey(region, x, y, STONE_ITEM);
   state.flags[key] = (state.flags[key] ?? 0) + STONE_DROP_COUNT;
   return ok(`清掉了石头，掉下 ${itemName(STONE_ITEM)} ×${STONE_DROP_COUNT}`);
 }
 
-export function pickupAt(state: GameState, x: number, y: number): ActionResult {
-  const drops = dropsOn(state, x, y);
+export function pickupAt(
+  state: GameState,
+  x: number,
+  y: number,
+  region: RegionId = 'farm',
+): ActionResult {
+  const drops = dropsOn(state, x, y, region);
   if (drops.length === 0) return fail('这里没有可以捡的东西');
   const picked: string[] = [];
   let total = 0;
   for (const drop of drops) {
-    const key = dropKey(x, y, drop.item);
+    const key = dropKey(region, x, y, drop.item);
     const room = canAdd(state, drop.item, drop.count) ? drop.count : 0;
     if (room <= 0) continue;
     const leftover = inventoryAdd(state, drop.item, room);
@@ -360,14 +435,15 @@ export function spaceAction(
   y: number,
   kind: TileKind | undefined,
   selectedSeed: CropId | null,
+  region: RegionId = 'farm',
 ): ActionResult {
-  const tile = state.tiles[tileIndex(x, y)];
-  if (tile?.crop) return harvestTile(state, x, y);
-  if (tile?.tilled) return plantSeed(state, x, y, selectedSeed);
-  if (dropsOn(state, x, y).length > 0) return pickupAt(state, x, y);
-  if (kind === 'tree') return chopTree(state, x, y, kind);
-  if (kind === 'stone') return clearStone(state, x, y, kind);
-  return tillTile(state, x, y, kind);
+  const tile = state.tiles[tileIndex(region, x, y)];
+  if (tile?.crop) return harvestTile(state, x, y, region);
+  if (tile?.tilled) return plantSeed(state, x, y, selectedSeed, region);
+  if (dropsOn(state, x, y, region).length > 0) return pickupAt(state, x, y, region);
+  if (kind === 'tree') return chopTree(state, x, y, kind, region);
+  if (kind === 'stone') return clearStone(state, x, y, kind, region);
+  return tillTile(state, x, y, kind, region);
 }
 
 /** E 的第一优先：给已翻但未浇的地浇水。不在浇水范围时返回 null，交给交互。 */
@@ -375,10 +451,11 @@ export function waterIfPossible(
   state: GameState,
   x: number,
   y: number,
+  region: RegionId = 'farm',
 ): ActionResult | null {
-  const tile = state.tiles[tileIndex(x, y)];
+  const tile = state.tiles[tileIndex(region, x, y)];
   if (!tile?.tilled || tile.watered) return null;
-  return waterTile(state, x, y);
+  return waterTile(state, x, y, region);
 }
 
 // ── 背包与种子 ─────────────────────────────────────────
@@ -409,13 +486,18 @@ export function buySeed(state: GameState, crop: CropId): ActionResult {
   if (!isShopOpen(state.minutes)) {
     return fail(`种子店 ${formatClock(SHOP.openMinutes)}–${formatClock(SHOP.closeMinutes)} 营业，现在打烊了`);
   }
-  const price = prices.seed[crop];
+  const price = seedPriceFor(state, crop);
   if (state.gold < price) return fail('金币不够');
   const seed = seedItem(crop);
   if (!canAdd(state, seed, 1)) return fail('背包已满');
   inventoryAdd(state, seed, 1);
   state.gold -= price;
-  return ok(`买了 ${cropName(crop)} 种子（-${price}）`);
+  const off = Math.round(shopDiscount(state) * 100);
+  return ok(
+    off > 0
+      ? `买了 ${cropName(crop)} 种子（-${price}，好感折扣 ${off}%）`
+      : `买了 ${cropName(crop)} 种子（-${price}）`,
+  );
 }
 
 function formatClock(minutes: number): string {
@@ -429,7 +511,7 @@ function shipBoxValue(state: GameState): number {
   for (const [key, count] of Object.entries(state.flags)) {
     if (!key.startsWith('ship:')) continue;
     const item = key.slice('ship:'.length);
-    const price = quotePrice(item);
+    const price = sellPriceFor(state, item);
     if (price !== null) value += price * count;
   }
   return value;
@@ -455,23 +537,35 @@ export function shipAll(state: GameState): ActionResult {
 const DEFAULT_BOARD_TITLE = '给酒馆送 2 个防风草';
 export const BOARD_QUEST_ID = 'board_1';
 
-function boardDef(id: string): QuestDef {
-  const def = quests.find((quest) => quest.id === id);
-  if (def) return def;
-  // 告示板委托取数据表第一条（给酒馆送 2 个防风草），沿用 board_1 的存档 id。
-  const base = quests[0];
-  if (base && id === BOARD_QUEST_ID) {
+function boardDef(state: GameState, id: string): QuestDef {
+  if (id === BOARD_QUEST_ID) {
+    // 告示板首条委托固定为数据表第一条，沿用 board_1 的存档 id。
+    const base = quests[0];
+    if (base) {
+      return {
+        id,
+        title: base.title,
+        summary: base.summary,
+        giver: base.giver,
+        item: base.item,
+        count: base.count,
+        rewardGold: base.rewardGold,
+        rewardHearts: base.rewardHearts,
+      };
+    }
     return {
       id,
-      title: base.title,
-      summary: base.summary,
-      giver: base.giver,
-      item: base.item,
-      count: base.count,
-      rewardGold: base.rewardGold,
-      rewardHearts: base.rewardHearts,
+      title: DEFAULT_BOARD_TITLE,
+      summary: DEFAULT_BOARD_TITLE,
+      giver: 'laomai',
+      item: 'parsnip',
+      count: 2,
+      rewardGold: 80,
+      rewardHearts: 1,
     };
   }
+  const def = quests.find((quest) => quest.id === id);
+  if (def) return def;
   return {
     id,
     title: DEFAULT_BOARD_TITLE,
@@ -482,6 +576,24 @@ function boardDef(id: string): QuestDef {
     rewardGold: 80,
     rewardHearts: 1,
   };
+}
+
+/** 每日轮换的第二条委托：按种子 + 日期从已解锁的委托里抽一条。 */
+export function dailyBoardQuestId(state: GameState): string {
+  const firstId = quests[0]?.id ?? BOARD_QUEST_ID;
+  const pool = quests.filter(
+    (quest) =>
+      quest.id !== firstId &&
+      (quest.requires === undefined || questStatus(state.quests, quest.requires) === 'done'),
+  );
+  if (pool.length === 0) return firstId;
+  const rng = createRng(deriveSeed(state.seed, `board:${state.day}`), 'board');
+  return pool[rng.int(0, pool.length - 1)].id;
+}
+
+export function boardSlots(state: GameState): string[] {
+  const daily = dailyBoardQuestId(state);
+  return daily === BOARD_QUEST_ID ? [BOARD_QUEST_ID] : [BOARD_QUEST_ID, daily];
 }
 
 export interface BoardQuestInfo {
@@ -499,7 +611,7 @@ export interface BoardQuestInfo {
 }
 
 export function boardQuestInfo(state: GameState, id: string = BOARD_QUEST_ID): BoardQuestInfo {
-  const def = boardDef(id);
+  const def = boardDef(state, id);
   const status = questStatus(state.quests, id) ?? 'none';
   const have = inventoryCount(state, def.item);
   return {
@@ -523,14 +635,14 @@ export function acceptBoardQuest(state: GameState, id: string): ActionResult {
   if (questStatus(state.quests, id) === 'done') return fail('这条委托已经完成了');
   if (state.flags[key]) return fail('这条委托已经接过了');
   if (questStatus(state.quests, id) === undefined) offerQuest(state.quests, id);
-  const def = boardDef(id);
+  const def = boardDef(state, id);
   if (!acceptQuest(state.quests, def)) return fail('这条委托现在接不了');
   state.flags[key] = 1;
   return ok(`已接取委托：${def.title}`);
 }
 
 export function turnInBoardQuest(state: GameState, id: string): ActionResult {
-  const def = boardDef(id);
+  const def = boardDef(state, id);
   const status = questStatus(state.quests, id);
   if (status === 'done') return fail('这条委托已经交付过了');
   if (status !== 'active') return fail('先在告示板接取这条委托');
@@ -559,11 +671,6 @@ function asSaveStorage(storage: StorageLike): SaveStorageLike {
   };
 }
 
-export function saveState(state: GameState, storage: StorageLike | null): void {
-  if (!storage) return;
-  saveToStorage(asSaveStorage(storage), state);
-}
-
 export function loadOrCreate(
   storage: StorageLike | null,
   now: () => number,
@@ -588,6 +695,8 @@ export class SimBridge {
   state: GameState;
   selectedSeed: CropId | null = 'parsnip';
   version = 0;
+  slot: number;
+  market: MarketSession | null = null;
   private storage: StorageLike | null;
   private now: () => number;
   private memories: Record<string, MemoryBank> = {};
@@ -598,11 +707,12 @@ export class SimBridge {
 
   constructor(
     state: GameState,
-    options: { storage?: StorageLike | null; now?: () => number } = {},
+    options: { storage?: StorageLike | null; now?: () => number; slot?: number } = {},
   ) {
     this.state = state;
     this.storage = options.storage ?? null;
     this.now = options.now ?? (() => Date.now());
+    this.slot = options.slot ?? 0;
     this.rumorBook = createRumorBook(state.rumors.map(toRumorRecord));
   }
 
@@ -612,6 +722,7 @@ export class SimBridge {
       storage?: StorageLike | null;
       seed?: number;
       start?: { x: number; y: number };
+      slot?: number;
     } = {},
   ): SimBridge {
     const timestamp = now();
@@ -620,27 +731,177 @@ export class SimBridge {
     const start = options.start ?? { x: PLAYER_START.x, y: PLAYER_START.y };
     state.player.x = start.x;
     state.player.y = start.y;
-    return new SimBridge(state, { storage: options.storage, now });
+    return new SimBridge(state, {
+      storage: options.storage,
+      now,
+      slot: options.slot ?? 0,
+    });
   }
 
   static loadOrDefault(
     storage: StorageLike | null,
     now: () => number,
-    options: { start?: { x: number; y: number }; seed?: number } = {},
+    options: { start?: { x: number; y: number }; seed?: number; slot?: number } = {},
   ): SimBridge {
+    const slot = options.slot ?? readActiveSlot(storage ? asSaveStorage(storage) : null);
     if (storage) {
       const adapter = asSaveStorage(storage);
-      const main = loadGame(adapter);
-      if (main.ok) return new SimBridge(main.state, { storage, now });
+      const main = loadGame(adapter, { slot });
+      if (main.ok) return new SimBridge(main.state, { storage, now, slot });
       // 主档损坏：保留原档，尝试上一版备份，最后才开新档。
-      const backup = loadGame(adapter, { backup: true });
-      if (backup.ok) return new SimBridge(backup.state, { storage, now });
+      const backup = loadGame(adapter, { backup: true, slot });
+      if (backup.ok) return new SimBridge(backup.state, { storage, now, slot });
     }
     return SimBridge.createNew(now, {
       storage,
       start: options.start,
       seed: options.seed,
+      slot,
     });
+  }
+
+  static slotSummaries(storage: StorageLike | null): SlotSummary[] {
+    if (!storage) {
+      return Array.from({ length: SAVE_SLOTS }, (_, slot) => ({
+        slot,
+        day: null,
+        gold: null,
+        season: null,
+        savedAt: null,
+      }));
+    }
+    const adapter = asSaveStorage(storage);
+    return Array.from({ length: SAVE_SLOTS }, (_, slot) => slotSummary(adapter, slot));
+  }
+
+  /** 切换存档槽：先保存当前槽，再读取目标槽（无档则新开）。 */
+  switchSlot(slot: number): ActionResult {
+    if (!isValidSlot(slot)) return fail('没有这个存档槽');
+    if (slot === this.slot) return fail('已经在这个存档槽');
+    this.save();
+    this.slot = slot;
+    if (this.storage) writeActiveSlot(asSaveStorage(this.storage), slot);
+    const loaded = this.storage
+      ? loadGame(asSaveStorage(this.storage), { slot })
+      : { ok: false as const, reason: 'no storage', raw: null, backup: null };
+    if (loaded.ok) {
+      this.replaceState(loaded.state);
+      return ok(`读取了存档槽 ${slot + 1}`);
+    }
+    const fresh = SimBridge.createNew(this.now, {
+      storage: this.storage,
+      slot,
+    });
+    this.replaceState(fresh.state);
+    this.save();
+    return ok(`存档槽 ${slot + 1} 开了新档`);
+  }
+
+  private replaceState(next: GameState): void {
+    this.state = next;
+    this.market = null;
+    this.runners = {};
+    this.memories = {};
+    this.giftCounts = {};
+    this.eventSeq = 0;
+    this.rumorBook = createRumorBook(next.rumors.map(toRumorRecord));
+    this.touch();
+  }
+
+  // ── 区域 ───────────────────────────────────────────────
+
+  region(): RegionId {
+    return regionOfState(this.state);
+  }
+
+  switchRegion(target: RegionId, spawn?: { x: number; y: number }): ActionResult {
+    setRegionOfState(this.state, target);
+    if (spawn) {
+      this.state.player.x = spawn.x;
+      this.state.player.y = spawn.y;
+    }
+    this.touch();
+    this.save();
+    return ok(`来到了${REGION_NAMES[target]}`);
+  }
+
+  // ── 天气与节日 ─────────────────────────────────────────
+
+  weather(): Weather {
+    return weatherOf(this.state);
+  }
+
+  festivalToday(): boolean {
+    return festivalOfDay(this.state.day) !== null;
+  }
+
+  festivalDoneToday(): boolean {
+    return festivalDone(this.state);
+  }
+
+  clockPaused(): boolean {
+    return isFestivalPaused(this.state);
+  }
+
+  startMarket(): ActionResult {
+    if (!this.festivalToday()) return fail('今天不是春分集市');
+    if (this.festivalDoneToday()) return fail('今天的集市已经收摊了');
+    if (this.state.minutes < FESTIVAL.startMinutes || this.state.minutes >= FESTIVAL.endMinutes) {
+      return fail(`集市 ${formatClock(FESTIVAL.startMinutes)}–${formatClock(FESTIVAL.endMinutes)} 开张`);
+    }
+    if (this.market && !this.market.finished) return fail('集市已经开始了');
+    this.market = startMarketSession(this.state.seed, this.state.day);
+    this.touch();
+    return ok('春分集市开张！60 秒内跑完 5 个订单。');
+  }
+
+  marketTick(realMs: number): ActionResult | null {
+    if (!this.market) return null;
+    const wasFinished = this.market.finished;
+    tickMarket(this.market, realMs);
+    if (!wasFinished && this.market.finished) return this.settleMarket();
+    this.touch();
+    return null;
+  }
+
+  marketDeliver(stall: CropId): ActionResult {
+    if (!this.market) return fail('集市还没开始');
+    const result = deliverAt(this.market, stall);
+    if (result === 'wrong') return fail(`这个摊位不是当前订单要的${cropName(stall)}`);
+    if (result === 'finished' || this.market.finished) return this.settleMarket();
+    this.touch();
+    const order = nextOrder(this.market);
+    return ok(
+      order
+        ? `交付了${cropName(stall)}，下一单：${cropName(order.crop)}`
+        : '订单全部完成！',
+    );
+  }
+
+  marketProgress(): number {
+    return this.market ? marketProgress(this.market) : 0;
+  }
+
+  marketOrder(): { stall: CropId; crop: CropId } | null {
+    return this.market ? nextOrder(this.market) : null;
+  }
+
+  private settleMarket(): ActionResult {
+    if (!this.market) return fail('集市还没开始');
+    const session = this.market;
+    const reward = marketReward(session);
+    applyFestivalReward(this.state, reward);
+    for (const def of npcs) {
+      const npc = this.ensureNpc(def.id);
+      npc.hearts = Math.min(MAX_HEART, npc.hearts + reward.hearts);
+    }
+    this.market = null;
+    this.remember('laomai', 'npc_event', `春分集市收摊，农场主跑完了 ${reward.ordersDone} 个订单`, ['player']);
+    this.touch();
+    this.save();
+    return ok(
+      `集市收摊：完成 ${reward.ordersDone}/5 个订单，+${reward.gold} 金币，全镇好感 +${reward.hearts}`,
+    );
   }
 
   private touch(): void {
@@ -648,13 +909,14 @@ export class SimBridge {
   }
 
   getTile(x: number, y: number): TileState {
-    return this.state.tiles[tileIndex(x, y)] ?? {};
+    return this.state.tiles[tileIndex(this.region(), x, y)] ?? {};
   }
 
   // ── 时间 ───────────────────────────────────────────────
 
   tick(realMs: number): { dayRolled: boolean } {
     if (!Number.isFinite(realMs) || realMs <= 0) return { dayRolled: false };
+    if (isFestivalPaused(this.state)) return { dayRolled: false };
     const delta = realMs * GAME_MINUTES_PER_REAL_MS;
     const toEnd = DAY_END_MINUTES - this.state.minutes;
     if (toEnd <= 0 || delta >= toEnd) {
@@ -708,31 +970,31 @@ export class SimBridge {
   // ── 耕种 ───────────────────────────────────────────────
 
   till(x: number, y: number, kind: TileKind | undefined): ActionResult {
-    return this.apply(tillTile(this.state, x, y, kind));
+    return this.apply(tillTile(this.state, x, y, kind, this.region()));
   }
 
   plant(x: number, y: number): ActionResult {
-    return this.apply(plantSeed(this.state, x, y, this.selectedSeed));
+    return this.apply(plantSeed(this.state, x, y, this.selectedSeed, this.region()));
   }
 
   water(x: number, y: number): ActionResult {
-    return this.apply(waterTile(this.state, x, y));
+    return this.apply(waterTile(this.state, x, y, this.region()));
   }
 
   harvest(x: number, y: number): ActionResult {
-    return this.apply(harvestTile(this.state, x, y));
+    return this.apply(harvestTile(this.state, x, y, this.region()));
   }
 
   chop(x: number, y: number, kind: TileKind | undefined): ActionResult {
-    return this.apply(chopTree(this.state, x, y, kind));
+    return this.apply(chopTree(this.state, x, y, kind, this.region()));
   }
 
   clearStone(x: number, y: number, kind: TileKind | undefined): ActionResult {
-    return this.apply(clearStone(this.state, x, y, kind));
+    return this.apply(clearStone(this.state, x, y, kind, this.region()));
   }
 
   pickup(x: number, y: number): ActionResult {
-    return this.apply(pickupAt(this.state, x, y));
+    return this.apply(pickupAt(this.state, x, y, this.region()));
   }
 
   drops(): DropEntry[] {
@@ -747,21 +1009,21 @@ export class SimBridge {
   }
 
   dropsAt(x: number, y: number): DropEntry[] {
-    return dropsOn(this.state, x, y);
+    return dropsOn(this.state, x, y, this.region());
   }
 
   cleared(x: number, y: number): boolean {
-    return isCleared(this.state, x, y);
+    return isCleared(this.state, x, y, this.region());
   }
 
   /** 空格：按目标格上下文决定 收获 / 锄地 / 播种。 */
   spaceAction(x: number, y: number, kind: TileKind | undefined): ActionResult {
-    return this.apply(spaceAction(this.state, x, y, kind, this.selectedSeed));
+    return this.apply(spaceAction(this.state, x, y, kind, this.selectedSeed, this.region()));
   }
 
   /** E 的第一优先：给已翻但未浇的地浇水。不在浇水范围时返回 null，交给交互。 */
   waterIfPossible(x: number, y: number): ActionResult | null {
-    const result = waterIfPossible(this.state, x, y);
+    const result = waterIfPossible(this.state, x, y, this.region());
     if (!result) return null;
     return this.apply(result);
   }
@@ -792,8 +1054,12 @@ export class SimBridge {
     return boardQuestInfo(this.state, id);
   }
 
+  boardSlots(): string[] {
+    return boardSlots(this.state);
+  }
+
   turnInBoardQuest(id: string = BOARD_QUEST_ID): ActionResult {
-    const def = boardDef(id);
+    const def = boardDef(this.state, id);
     const result = turnInBoardQuest(this.state, id);
     if (!result.ok) return result;
     const npc = this.ensureNpc(def.giver);
@@ -806,11 +1072,14 @@ export class SimBridge {
     );
   }
 
-  /** 当前 NPC 是委托人且委托可交付时返回该委托。 */
+  /** 当前 NPC 是委托人且有进行中的委托时返回该委托（告示板两槽 + 后续按 id 匹配）。 */
   questForGiver(npcId: string): QuestDef | null {
-    const def = boardDef(BOARD_QUEST_ID);
-    if (def.giver !== npcId) return null;
-    return questStatus(this.state.quests, def.id) === 'active' ? def : null;
+    for (const id of this.boardSlots()) {
+      const def = boardDef(this.state, id);
+      if (def.giver !== npcId) continue;
+      if (questStatus(this.state.quests, def.id) === 'active') return def;
+    }
+    return null;
   }
 
   canTurnInGiver(npcId: string): boolean {
@@ -820,8 +1089,9 @@ export class SimBridge {
   }
 
   turnInFromGiver(npcId: string): ActionResult {
-    if (!this.questForGiver(npcId)) return fail('这位居民现在没有委托');
-    return this.turnInBoardQuest(BOARD_QUEST_ID);
+    const def = this.questForGiver(npcId);
+    if (!def) return fail('这位居民现在没有委托');
+    return this.turnInBoardQuest(def.id);
   }
 
   /** 对话送礼默认挑背包里第一份能送的东西：先作物，后非种子物品。 */
@@ -1036,12 +1306,19 @@ export class SimBridge {
     return tutorialStepOf(this.state);
   }
 
+  slotSummaryAt(slot: number): SlotSummary {
+    const list = SimBridge.slotSummaries(this.storage);
+    return (
+      list[slot] ?? { slot, day: null, gold: null, season: null, savedAt: null }
+    );
+  }
+
   save(): void {
     if (!this.storage) return;
     this.state.savedAt = this.now();
     this.syncRumors();
     try {
-      saveState(this.state, this.storage);
+      saveToStorage(asSaveStorage(this.storage), this.state, this.slot);
     } catch {
       // 存储配额或隐私模式：保持内存状态继续运行。
     }

@@ -29,10 +29,13 @@ test('sleep-loop: 睡到次日 data-day +1，金币按出货结算', async ({ pa
   expect(await attr(page, 'parsnip')).toBe('0');
 
   const goldBefore = Number(await attr(page, 'gold'));
+  const sellPrice = Number(await attr(page, 'sell-parsnip'));
+  expect(sellPrice).toBeGreaterThanOrEqual(16);
+  expect(sellPrice).toBeLessThanOrEqual(24);
   await sleepAtBed(page, [
     [184, 830],
     [104, 830],
   ]);
   expect(await attr(page, 'day')).toBe('5');
-  expect(Number(await attr(page, 'gold'))).toBe(goldBefore + 20);
+  expect(Number(await attr(page, 'gold'))).toBe(goldBefore + sellPrice);
 });

@@ -50,7 +50,7 @@ describe('对话与告示板 UI 动词', () => {
     expect(bridge.boardQuestInfo().status).toBe('done');
     expect(bridge.countItem('parsnip')).toBe(0);
     expect(bridge.state.gold).toBe(gold + 80);
-    expect(boardRowText(0, bridge)).toBe('已完成');
+    expect(boardRowText(0, bridge)).toContain('已完成');
   });
 
   it('委托人对话里出现并执行交付委托', () => {

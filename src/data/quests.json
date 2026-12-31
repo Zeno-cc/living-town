@@ -52,6 +52,58 @@
       "rewardGold": 200,
       "rewardHearts": 2,
       "requires": "q_potato_shop"
+    },
+    {
+      "id": "q_corn_ferry",
+      "title": "渡口的玉米口粮",
+      "summary": "阿潮要出船两天，想带两穗玉米当干粮。",
+      "giver": "achao",
+      "item": "corn",
+      "count": 2,
+      "rewardGold": 160,
+      "rewardHearts": 1,
+      "requires": "q_blueberry_tavern"
+    },
+    {
+      "id": "q_parsnip_school",
+      "title": "小学的防风草汤",
+      "summary": "林砚给孩子们煮汤，要 3 个防风草。",
+      "giver": "linyan",
+      "item": "parsnip",
+      "count": 3,
+      "rewardGold": 100,
+      "rewardHearts": 1
+    },
+    {
+      "id": "q_potato_quarry",
+      "title": "石坊的土豆午饭",
+      "summary": "石三的午饭就认土豆，托你带 2 个过去。",
+      "giver": "shisan",
+      "item": "potato",
+      "count": 2,
+      "rewardGold": 130,
+      "rewardHearts": 1
+    },
+    {
+      "id": "q_strawberry_post",
+      "title": "邮局的草莓点心",
+      "summary": "小满跑完信想吃点甜的，要 2 个草莓。",
+      "giver": "xiaoman",
+      "item": "strawberry",
+      "count": 2,
+      "rewardGold": 150,
+      "rewardHearts": 1
+    },
+    {
+      "id": "q_pumpkin_church",
+      "title": "教堂的南瓜贡篮",
+      "summary": "苏禾要在教堂门口摆一个南瓜，缺一个。",
+      "giver": "suhe",
+      "item": "pumpkin",
+      "count": 1,
+      "rewardGold": 200,
+      "rewardHearts": 2,
+      "requires": "q_pumpkin_square"
     }
   ]
 }

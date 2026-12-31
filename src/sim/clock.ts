@@ -11,7 +11,8 @@ import {
 import { settleShipBox } from './economy';
 import { lateNightPenaltyFor, setLateNightPenalty } from './energy';
 import { growCrops } from './farming';
-import type { GameState, ItemStack, Season } from './state';
+import { applyWeather, weatherOf } from './weather';
+import type { GameState, ItemStack, Season, Weather } from './state';
 
 export interface DayReport {
   day: number;
@@ -23,6 +24,7 @@ export interface DayReport {
   withered: number[];
   lateNightPenalty: number;
   energyCap: number;
+  weather: Weather;
 }
 
 export function seasonOf(state: GameState): Season {
@@ -45,6 +47,7 @@ export function endDay(state: GameState, options: { collapsed?: boolean } = {}):
   const growth = growCrops(state, seasonOfDay(state.day + 1));
   state.day += 1;
   state.minutes = DAY_START_MINUTES;
+  applyWeather(state);
   setLateNightPenalty(state, penalty);
   state.energy = Math.max(0, MAX_ENERGY - penalty);
   return {
@@ -57,6 +60,7 @@ export function endDay(state: GameState, options: { collapsed?: boolean } = {}):
     withered: growth.withered,
     lateNightPenalty: penalty,
     energyCap: MAX_ENERGY - penalty,
+    weather: weatherOf(state),
   };
 }
 

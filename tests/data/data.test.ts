@@ -38,6 +38,7 @@ describe('crops.json', () => {
     expect(crops.map((crop) => crop.id).sort()).toEqual([...CROP_IDS].sort());
     for (const crop of crops) {
       expect(crop).toEqual(CROPS[crop.id]);
+      expect(crop.seasons).toContain(crop.season);
     }
   });
 
@@ -62,15 +63,30 @@ describe('crops.json', () => {
       parseCrops({ crops: CROP_IDS.map((id) => ({ ...CROPS[id], id: 'parsnip' })) }),
     ).toThrow(/duplicate crop id/);
     expect(() =>
+      parseCrops({ crops: CROP_IDS.map((id) => ({ ...CROPS[id], season: 9 })) }),
+    ).toThrow(/season must be 0..3/);
+    expect(() =>
+      parseCrops({ crops: CROP_IDS.map((id) => ({ ...CROPS[id], season: 3 })) }),
+    ).toThrow(/season must be listed in seasons/);
+    expect(() =>
       parseCrops({ crops: CROP_IDS.map((id) => ({ ...CROPS[id] })) }),
     ).not.toThrow();
   });
 });
 
 describe('npcs.json', () => {
-  it('ships the three v0 residents with personality, tastes and a motif', () => {
-    expect(npcs).toHaveLength(3);
-    expect(npcs.map((npc) => npc.name)).toEqual(['阿岚', '周棠', '老麦']);
+  it('ships the eight v1 residents with personality, tastes and a motif', () => {
+    expect(npcs).toHaveLength(8);
+    expect(npcs.map((npc) => npc.name)).toEqual([
+      '阿岚',
+      '苏禾',
+      '周棠',
+      '老麦',
+      '阿潮',
+      '林砚',
+      '石三',
+      '小满',
+    ]);
     for (const npc of npcs) {
       expect(npc.personality.traits).toHaveLength(3);
       expect(npc.personality.flippable).toHaveLength(3);
@@ -167,8 +183,8 @@ describe('schedules.json', () => {
 });
 
 describe('quests.json', () => {
-  it('has five quests wired to real residents and crops', () => {
-    expect(quests).toHaveLength(5);
+  it('has ten quests wired to real residents and crops', () => {
+    expect(quests).toHaveLength(10);
     for (const quest of quests) {
       expect(npcById(quest.giver)).toBeDefined();
       expect(CROP_IDS).toContain(quest.item);

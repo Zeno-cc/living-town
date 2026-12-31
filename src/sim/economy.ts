@@ -2,6 +2,7 @@
 
 import { CROPS, SHIP_BOX, SHOP } from './constants';
 import { addItem, removeItem } from './inventory';
+import { seedPriceFor, sellPriceFor } from './pricing';
 import type { CropId, GameState, ItemStack } from './state';
 
 export const SHIP_FLAG_PREFIX = 'ship:';
@@ -19,6 +20,7 @@ export function isShipBoxOpen(minutes: number): boolean {
   return minutes >= 0 && minutes < SHIP_BOX.deadlineMinutes;
 }
 
+/** 基准价（不含当日波动与好感折扣）。 */
 export function quotePrice(item: string): number | null {
   if (Object.prototype.hasOwnProperty.call(CROPS, item)) {
     return CROPS[item as CropId].price;
@@ -35,8 +37,7 @@ export function quotePrice(item: string): number | null {
 export function shipItem(state: GameState, item: string, count: number): boolean {
   if (!Number.isInteger(count) || count < 1) return false;
   if (!isShipBoxOpen(state.minutes)) return false;
-  const price = quotePrice(item);
-  if (price === null || item.endsWith('_seed')) return false;
+  if (sellPriceFor(state, item) === null || item.endsWith('_seed')) return false;
   const removed = removeItem(state, item, count);
   if (removed < count) {
     if (removed > 0) addItem(state, item, removed);
@@ -57,7 +58,7 @@ export function shipBoxPreview(state: GameState): ShipSettlement {
     const item = key.slice(SHIP_FLAG_PREFIX.length);
     const count = state.flags[key];
     if (count <= 0) continue;
-    const price = quotePrice(item);
+    const price = sellPriceFor(state, item);
     if (price === null || item.endsWith('_seed')) continue;
     items.push({ item, count });
     gold += price * count;
@@ -79,7 +80,7 @@ export function buySeed(state: GameState, cropId: CropId, quantity: number): num
   if (!isShopOpen(state.minutes)) return null;
   const def = CROPS[cropId];
   if (!def) return null;
-  const cost = def.seedPrice * quantity;
+  const cost = seedPriceFor(state, cropId) * quantity;
   if (state.gold < cost) return null;
   const seed = `${cropId}_seed`;
   const leftover = addItem(state, seed, quantity);

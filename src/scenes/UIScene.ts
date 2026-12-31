@@ -1,8 +1,17 @@
 import Phaser from 'phaser';
 import { CROPS, MAX_ENERGY, SEASON_NAMES, seasonOfDay } from '../sim/constants';
 import type { CropId } from '../sim/state';
-import { boardRowText, dialogOptions, SHOP_ROW_COUNT, shopRowText } from '../input/panelKeys';
+import {
+  boardRowText,
+  dialogOptions,
+  SHOP_ROW_COUNT,
+  shopRowText,
+  slotRowText,
+  SLOT_ROW_COUNT,
+} from '../input/panelKeys';
 import { PALETTE, hex } from '../render/palette';
+import { REGION_NAMES } from '../sim/regions';
+import { WEATHER_NAMES } from '../sim/weather';
 import { npcName, npcTitle } from '../ui/dialogueData';
 import { isCropItem, isSeedItem, type SimBridge } from '../ui/simBridge';
 import { uiState } from '../ui/uiState';
@@ -58,6 +67,9 @@ export class UIScene extends Phaser.Scene {
   private hintText!: Phaser.GameObjects.Text;
   private tutText!: Phaser.GameObjects.Text;
   private toastText!: Phaser.GameObjects.Text;
+  private marketG!: Phaser.GameObjects.Graphics;
+  private marketText!: Phaser.GameObjects.Text;
+  private marketSig = '';
   private panelTexts: Phaser.GameObjects.Text[] = [];
   private hudSig = '';
   private panelVersion = -1;
@@ -96,12 +108,18 @@ export class UIScene extends Phaser.Scene {
       .setVisible(false);
 
     this.panelG = this.add.graphics().setDepth(20);
+    this.marketG = this.add.graphics().setDepth(18);
+    this.marketText = this.add
+      .text(240, 14, '', textStyle({ fontSize: '8px', color: '#f4ecd8' }))
+      .setOrigin(0.5, 0)
+      .setDepth(19)
+      .setVisible(false);
   }
 
   update(time: number): void {
     if (!this.bridge) return;
     const s = this.bridge.state;
-    const sig = `${s.day}|${Math.floor(s.minutes)}|${Math.round(s.gold)}|${Math.round(s.energy)}|${this.bridge.selectedSeed ?? ''}`;
+    const sig = `${s.day}|${Math.floor(s.minutes)}|${Math.round(s.gold)}|${Math.round(s.energy)}|${this.bridge.selectedSeed ?? ''}|${this.bridge.region()}|${this.bridge.weather()}`;
     if (sig !== this.hudSig) {
       this.hudSig = sig;
       this.drawHud();
@@ -113,6 +131,40 @@ export class UIScene extends Phaser.Scene {
     }
     this.drawTutorial();
     this.drawToast(time);
+    this.drawMarket();
+  }
+
+  // ── 春分集市 HUD ───────────────────────────────────────
+
+  private drawMarket(): void {
+    const market = this.bridge.market;
+    if (!market) {
+      if (this.marketSig !== '') {
+        this.marketSig = '';
+        this.marketG.clear();
+        this.marketText.setVisible(false);
+      }
+      return;
+    }
+    const order = this.bridge.marketOrder();
+    const sig = `${this.bridge.marketProgress()}|${order?.crop ?? ''}|${Math.ceil(market.remainingMs / 100)}`;
+    if (sig === this.marketSig) return;
+    this.marketSig = sig;
+    const g = this.marketG;
+    g.clear();
+    g.fillStyle(INK, 0.88);
+    g.fillRect(120, 8, 240, 28);
+    g.fillStyle(SEAL, 1);
+    g.fillRect(120, 8, 3, 28);
+    const remain = Math.max(0, Math.ceil(market.remainingMs / 1000));
+    const ratio = Math.max(0, Math.min(1, market.remainingMs / 60000));
+    g.fillStyle(hex(PALETTE.seasonSpring), 1);
+    g.fillRect(126, 30, Math.round(228 * ratio), 3);
+    const target = order ? CROPS[order.crop]?.name ?? order.crop : '全部完成';
+    this.marketText
+      .setText(`春分集市 ${remain}s · 订单 ${this.bridge.marketProgress()}/5 · 下一个：${target}`)
+      .setPosition(240, 12)
+      .setVisible(true);
   }
 
   // ── HUD ────────────────────────────────────────────────
@@ -149,8 +201,10 @@ export class UIScene extends Phaser.Scene {
     const minutes = Math.floor(s.minutes);
     const hh = String(Math.floor(minutes / 60)).padStart(2, '0');
     const mm = String(minutes % 60).padStart(2, '0');
-    this.dateText.setText(`${season} · 第 ${s.day} 天`);
-    this.timeText.setText(`${hh}:${mm}`);
+    const weather = WEATHER_NAMES[this.bridge.weather()];
+    const region = REGION_NAMES[this.bridge.region()];
+    this.dateText.setText(`${season} · 第 ${s.day} 天 · ${weather}`);
+    this.timeText.setText(`${hh}:${mm} · ${region}`);
     this.goldText.setText(`金币 ${Math.round(s.gold)}`);
   }
 
@@ -227,6 +281,9 @@ export class UIScene extends Phaser.Scene {
       case 'help':
         this.drawHelp();
         break;
+      case 'slots':
+        this.drawSlots();
+        break;
       default:
         break;
     }
@@ -298,28 +355,50 @@ export class UIScene extends Phaser.Scene {
   }
 
   private drawBoard(): void {
-    this.panelBox(96, 44, 288, 176);
-    const info = this.bridge.boardQuestInfo();
-    this.addPanelText(108, 52, '告示板', { fontStyle: 'bold' });
-    this.addPanelText(108, 68, `委托：${info.title}`, { fontSize: '8px' });
-    this.addPanelText(108, 82, `奖励：${info.rewardGold} 金币`, { fontSize: '8px' });
-    const statusText =
-      info.status === 'done'
-        ? '已完成'
-        : info.status === 'active'
-          ? info.canTurnIn
-            ? '可交付'
-            : '进行中'
-          : '未接取';
-    this.addPanelText(108, 98, `状态：${statusText}`, { fontSize: '8px', color: '#7a4a3a' });
-    const rows = [0, 1].map((i) => boardRowText(i, this.bridge));
+    this.panelBox(80, 36, 320, 196);
+    const slots = this.bridge.boardSlots();
+    this.addPanelText(92, 44, '告示板', { fontStyle: 'bold' });
+    const rows = slots.map((id) => this.bridge.boardQuestInfo(id));
     for (let i = 0; i < rows.length; i += 1) {
-      const y = 126 + i * 18;
+      const info = rows[i];
+      const y = 62 + i * 66;
       const active = uiState.cursor === i;
-      this.rowHighlight(102, y - 3, 276, active);
-      this.addPanelText(108, y, `${active ? '▶ ' : '  '}${rows[i]}`, { fontSize: '8px' });
+      this.rowHighlight(86, y - 4, 308, active);
+      this.addPanelText(92, y, `${active ? '▶ ' : '  '}${info.title}`, { fontSize: '8px' });
+      this.addPanelText(100, y + 14, `奖励：${info.rewardGold} 金币 · 好感 +${info.rewardHearts}`, {
+        fontSize: '7px',
+      });
+      const statusText =
+        info.status === 'done'
+          ? '已完成'
+          : info.status === 'active'
+            ? info.canTurnIn
+              ? '可交付'
+              : '进行中'
+            : '未接取';
+      const action = boardRowText(i, this.bridge);
+      this.addPanelText(100, y + 28, `${statusText} · ${action}`, { fontSize: '7px', color: '#7a4a3a' });
     }
-    this.addPanelText(108, 196, '↑↓ 选择 · 空格 确认 · Esc 关闭', { fontSize: '7px', color: '#7a4a3a' });
+    const closeY = 62 + rows.length * 66;
+    const closeActive = uiState.cursor === rows.length;
+    this.rowHighlight(86, closeY - 4, 308, closeActive);
+    this.addPanelText(92, closeY, `${closeActive ? '▶ ' : '  '}关闭`, { fontSize: '8px' });
+    this.addPanelText(92, 212, '↑↓ 选择 · 空格 确认 · Esc 关闭', { fontSize: '7px', color: '#7a4a3a' });
+  }
+
+  private drawSlots(): void {
+    this.panelBox(110, 48, 260, 160);
+    this.addPanelText(122, 56, '存档槽', { fontStyle: 'bold' });
+    for (let i = 0; i < SLOT_ROW_COUNT; i += 1) {
+      const y = 86 + i * 22;
+      const active = uiState.cursor === i;
+      this.rowHighlight(116, y - 3, 248, active);
+      this.addPanelText(122, y, `${active ? '▶ ' : '  '}${slotRowText(i, this.bridge)}`, {
+        fontSize: '8px',
+      });
+    }
+    this.addPanelText(122, 168, '空格 切换存档槽（自动保存当前进度）', { fontSize: '7px', color: '#7a4a3a' });
+    this.addPanelText(122, 182, '↑↓ 选择 · Esc 关闭', { fontSize: '7px', color: '#7a4a3a' });
   }
 
   private drawHelp(): void {
@@ -332,10 +411,14 @@ export class UIScene extends Phaser.Scene {
       'E                浇水 / 对话 / 交互',
       '                 （商店、告示板、床、出货箱）',
       'Tab / I          背包',
+      'F2               存档槽',
       'F1               帮助',
       'Esc              关闭面板',
       '',
       '时间：一天 8 分钟，06:00–24:00',
+      '天气：雨天自动浇水；季节末作物枯萎',
+      '区域：站在路口按 E 切换（共 6 个区域）',
+      '节日：第 7 天春分集市，广场看板开始',
       '睡觉：回到农舍门口按 E',
       '触控操作：v0 不支持',
     ];

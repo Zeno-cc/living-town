@@ -4,6 +4,7 @@ import { createSim } from '../../src/sim/index';
 import { createNewSave, stateHash } from '../../src/sim/save';
 import { plant, till, water } from '../../src/sim/farming';
 import { shipItem } from '../../src/sim/economy';
+import { sellPriceFor } from '../../src/sim/pricing';
 import type { GameState } from '../../src/sim/state';
 
 function fresh(seed = 99): GameState {
@@ -79,9 +80,10 @@ describe('createSim', () => {
     state.tiles[1].crop = undefined;
     state.tiles[2].crop = undefined;
     state.inventory.push({ item: 'parsnip', count: 3 });
+    const unit = sellPriceFor(state, 'parsnip') as number;
     expect(shipItem(state, 'parsnip', 3)).toBe(true);
     sim.sleep();
-    expect(state.gold).toBe(STARTING_GOLD + 60 + 0);
+    expect(state.gold).toBe(STARTING_GOLD + unit * 3);
   });
 
   it('is deterministic for the same seed and input sequence', () => {

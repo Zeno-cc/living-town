@@ -13,9 +13,32 @@ export const REAL_MS_PER_DAY = 8 * 60 * 1000;
 export const GAME_MINUTES_PER_REAL_MS =
   (DAY_END_MINUTES - DAY_START_MINUTES) / REAL_MS_PER_DAY;
 
+// v1 六个区域，每区 64×64；存档用 region * 4096 + y * 64 + x 做稀疏 key。
+export const REGION_SIZE = 64;
+export const REGION_COUNT = 6;
 export const MAP_W = 128;
-export const MAP_H = 128;
+export const MAP_H = (REGION_COUNT * REGION_SIZE * REGION_SIZE) / MAP_W; // 192
 export const MAP_TILE_COUNT = MAP_W * MAP_H;
+
+export const WEATHER = {
+  rainChance: 0.3,
+} as const;
+
+export const PRICE_SWING = 0.2;
+
+export const FESTIVAL = {
+  dayOfSeason: 7,
+  startMinutes: 10 * 60,
+  endMinutes: 16 * 60,
+  durationMs: 60_000,
+  stallCount: 6,
+  orderCount: 5,
+  goldPerOrder: 25,
+  allOrdersBonus: 50,
+  heartsReward: 1,
+} as const;
+
+export const SAVE_SLOTS = 3;
 
 export const MAX_ENERGY = 100;
 export const STARTING_GOLD = 500;
@@ -110,6 +133,7 @@ export const SEASON_NAMES: Record<Season, string> = {
 export const CROPS: Record<CropId, CropDef> = {
   parsnip: {
     id: 'parsnip',
+    season: 0,
     name: '防风草',
     seasons: [0],
     seedPrice: 8,
@@ -119,6 +143,7 @@ export const CROPS: Record<CropId, CropDef> = {
   },
   potato: {
     id: 'potato',
+    season: 0,
     name: '土豆',
     seasons: [0, 1],
     seedPrice: 20,
@@ -128,6 +153,7 @@ export const CROPS: Record<CropId, CropDef> = {
   },
   strawberry: {
     id: 'strawberry',
+    season: 1,
     name: '草莓',
     seasons: [1],
     seedPrice: 45,
@@ -137,6 +163,7 @@ export const CROPS: Record<CropId, CropDef> = {
   },
   blueberry: {
     id: 'blueberry',
+    season: 1,
     name: '蓝莓',
     seasons: [1],
     seedPrice: 30,
@@ -146,6 +173,7 @@ export const CROPS: Record<CropId, CropDef> = {
   },
   corn: {
     id: 'corn',
+    season: 2,
     name: '玉米',
     seasons: [2],
     seedPrice: 25,
@@ -155,6 +183,7 @@ export const CROPS: Record<CropId, CropDef> = {
   },
   pumpkin: {
     id: 'pumpkin',
+    season: 2,
     name: '南瓜',
     seasons: [2],
     seedPrice: 60,
