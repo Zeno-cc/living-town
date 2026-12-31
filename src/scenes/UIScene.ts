@@ -100,7 +100,7 @@ export class UIScene extends Phaser.Scene {
       .setDepth(11);
     this.energyLabel = this.add.text(6, 255, '体力', textStyle({ fontSize: '8px', color: '#f4ecd8' })).setDepth(11);
     this.hintText = this.add
-      .text(474, 257, 'Tab 地图 · I 背包 · C 制作 · F1 帮助', textStyle({ fontSize: '7px', color: '#f4ecd8' }))
+      .text(474, 257, 'Tab 地图 · I 背包 · F1 帮助 · M 静音', textStyle({ fontSize: '7px', color: '#f4ecd8' }))
       .setOrigin(1, 0)
       .setDepth(11);
 
@@ -168,6 +168,7 @@ export class UIScene extends Phaser.Scene {
     this.marketText
       .setText('F 收杆 · 光标落在绿区')
       .setPosition(240, 36)
+      .setColor('#f4ecd8')
       .setVisible(true);
     this.marketSig = 'fish';
   }
@@ -184,7 +185,7 @@ export class UIScene extends Phaser.Scene {
     }
     if (this.marketSig === 'calendar') return;
     this.marketSig = 'calendar';
-    const lines = this.bridge.calendarLines();
+    const lines = this.bridge.calendarLines().slice(0, 6);
     const g = this.marketG;
     g.clear();
     g.fillStyle(PAPER, 0.94);
@@ -192,8 +193,10 @@ export class UIScene extends Phaser.Scene {
     g.lineStyle(1, INK, 1);
     g.strokeRect(300, 28, 172, 18 + lines.length * 12);
     this.marketText
-      .setText(lines.slice(0, 6).join(' · '))
-      .setPosition(386, 36)
+      .setText(lines.join('\n'))
+      .setPosition(386, 32)
+      .setAlign('center')
+      .setColor('#2b2320')
       .setVisible(true);
   }
 
@@ -227,6 +230,7 @@ export class UIScene extends Phaser.Scene {
     this.marketText
       .setText(`春分集市 ${remain}s · 订单 ${this.bridge.marketProgress()}/5 · 下一个：${target}`)
       .setPosition(240, 12)
+      .setColor('#f4ecd8')
       .setVisible(true);
   }
 
@@ -765,7 +769,7 @@ export class UIScene extends Phaser.Scene {
       'F                河边钓鱼（甩竿 / 收杆）',
       'V / N / J        口供板 / 每日镇报 / 镇史',
       'F2               存档槽',
-      'F1               帮助',
+      'F1               帮助 · M 静音开关',
       'Esc              关闭面板',
       '',
       '时间：一天 8 分钟，06:00–24:00',

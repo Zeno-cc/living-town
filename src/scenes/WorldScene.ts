@@ -4,14 +4,22 @@ import { handlePanelKey, handleTextKey } from '../input/panelKeys';
 import { npcs } from '../data';
 import {
   drawCropsLayer,
-  drawDropsLayer,
   drawGround,
   drawNightOverlay,
   drawRain,
   drawWaterFrame,
+  roofRowsFor,
   seasonTint,
 } from '../render/draw';
-import { playerTextureKey, TREE_TEXTURE, NPC_TEXTURE_PREFIX } from '../render/textures';
+import {
+  CHARS_KEY,
+  TILES_KEY,
+  npcFacing,
+  npcTextureKey,
+  playerTextureKey,
+  treeFrame,
+} from '../render/textures';
+import { playFootstep, playSfx, toggleSfxMuted } from '../audio/sfx';
 import {
   effectiveKindAt,
   getRegionMap,
@@ -27,7 +35,7 @@ import {
   type WorldMapData,
 } from '../render/worldMap';
 import { seasonOfDay } from '../sim/constants';
-import { regionOfState } from '../sim/regions';
+import { regionOfState, regionTiles } from '../sim/regions';
 import { weatherForDay, weatherOf } from '../sim/weather';
 import { WINDOW_STATES } from '../sim/lights';
 import { playMotif, startBgm } from '../audio/synth';
@@ -55,10 +63,9 @@ export class WorldScene extends Phaser.Scene {
   private regionId: RegionId = 'farm';
   private keys!: KeyMap;
   private player!: Phaser.GameObjects.Image;
-  private groundG!: Phaser.GameObjects.Graphics;
+  private groundRT!: Phaser.GameObjects.RenderTexture;
   private waterG!: Phaser.GameObjects.Graphics;
-  private cropG!: Phaser.GameObjects.Graphics;
-  private dropsG!: Phaser.GameObjects.Graphics;
+  private cropRT!: Phaser.GameObjects.RenderTexture;
   private targetG!: Phaser.GameObjects.Graphics;
   private rainG!: Phaser.GameObjects.Graphics;
   private windowG!: Phaser.GameObjects.Graphics;
@@ -84,6 +91,10 @@ export class WorldScene extends Phaser.Scene {
   private reducedMotion = false;
   private lastSeason: Season | null = null;
   private transitioning = false;
+  private lastPanel = 'none';
+  private lastCursor = 0;
+  private stepCount = 0;
+  private cropSig = '';
 
   constructor() {
     super('World');
@@ -103,10 +114,9 @@ export class WorldScene extends Phaser.Scene {
     this.npcPositions = {};
 
     // 地面与水
-    this.groundG = this.add.graphics().setDepth(0);
+    this.groundRT = this.add.renderTexture(0, 0, WORLD_PX, WORLD_PX).setOrigin(0, 0).setDepth(0);
     this.waterG = this.add.graphics().setDepth(1);
-    this.cropG = this.add.graphics().setDepth(5);
-    this.dropsG = this.add.graphics().setDepth(5);
+    this.cropRT = this.add.renderTexture(0, 0, WORLD_PX, WORLD_PX).setOrigin(0, 0).setDepth(5);
     this.targetG = this.add.graphics().setDepth(6);
     this.windowG = this.add.graphics().setDepth(7);
 
@@ -115,14 +125,14 @@ export class WorldScene extends Phaser.Scene {
     this.py = this.bridge.state.player.y * TILE + TILE - 1;
     this.facing = this.bridge.state.player.facing;
     this.player = this.add
-      .image(this.px, this.py, playerTextureKey(this.bridge.state.player.facing, 0))
+      .image(this.px, this.py, CHARS_KEY, playerTextureKey(this.bridge.state.player.facing, 0))
       .setOrigin(0.5, 1)
       .setDepth(this.py);
 
     // NPC：8 位居民，精灵常驻，按日程投影所在区域显隐
     for (const npc of npcs) {
       const sprite = this.add
-        .image(0, 0, `${NPC_TEXTURE_PREFIX}-${npc.id}`)
+        .image(0, 0, CHARS_KEY, npcTextureKey(npc.id, npcFacing(npc.id), 0))
         .setOrigin(0.5, 1)
         .setVisible(false);
       const label = this.add
@@ -194,7 +204,7 @@ export class WorldScene extends Phaser.Scene {
     // 键盘
     const keyboard = this.input.keyboard!;
     this.keys = keyboard.addKeys(
-      'W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,E,ONE,TWO,TAB,I,ESC,ENTER,F1,F2,C,B,G,F,V,N,J',
+      'W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,E,ONE,TWO,TAB,I,ESC,ENTER,F1,F2,C,B,G,F,V,N,J,M',
     ) as KeyMap;
     keyboard.on('keydown', (event: KeyboardEvent) => {
       if (uiState.inputMode) {
@@ -243,7 +253,7 @@ export class WorldScene extends Phaser.Scene {
     this.treeSprites.clear();
     for (const tree of this.map.trees) {
       const sprite = this.add
-        .image(tree.x * TILE + 8, tree.y * TILE + 16, TREE_TEXTURE)
+        .image(tree.x * TILE + 8, tree.y * TILE + 16, TILES_KEY, treeFrame(tree.x, tree.y))
         .setOrigin(0.5, 1)
         .setDepth(tree.y * TILE + 15);
       this.treeSprites.set(mapIndex(tree.x, tree.y), sprite);
@@ -282,7 +292,8 @@ export class WorldScene extends Phaser.Scene {
     }
 
     this.lastSeason = seasonOfDay(this.bridge.state.day);
-    drawGround(this.groundG, this.map, this.bridge.state, this.lastSeason);
+    this.cropSig = '';
+    drawGround(this.groundRT, this.map, this.bridge.state, this.lastSeason, this.bridge.festivalToday());
     drawWaterFrame(this.waterG, this.map, this.waterFrame);
     this.applySeasonTint();
     this.applyWeather();
@@ -303,15 +314,19 @@ export class WorldScene extends Phaser.Scene {
       if (!building) continue;
       const state = this.bridge.windowState(npc.id);
       const def = WINDOW_STATES[state];
-      const wx = (building.x + building.w - 2) * TILE + 6;
-      const wy = (building.y + 2) * TILE + 3;
+      const roofRows = roofRowsFor(building);
+      const wx = (building.x + building.w - 2) * TILE + 3;
+      const wy = (building.y + roofRows) * TILE + 3;
+      g.fillStyle(0x20141a, 1);
+      g.fillRect(wx, wy, 10, 10);
       g.fillStyle(Number.parseInt(def.color.slice(1), 16), 1);
-      g.fillRect(wx, wy, 5, 4);
-      g.lineStyle(1, 0x20141a, 1);
-      g.strokeRect(wx, wy, 5, 4);
+      g.fillRect(wx + 1, wy + 1, 8, 8);
+      g.fillStyle(0x20141a, 1);
+      g.fillRect(wx + 4, wy + 1, 1, 8);
+      g.fillRect(wx + 1, wy + 4, 8, 1);
       if (state === 3) {
         g.fillStyle(0xc8c0b0, 0.8);
-        g.fillRect(wx + 1, wy - 3, 3, 2);
+        g.fillRect(wx + 2, wy - 3, 5, 2);
       }
     }
     if (this.regionId === 'town' && this.bridge.isBuilt('lamps')) {
@@ -348,6 +363,7 @@ export class WorldScene extends Phaser.Scene {
 
   private applySeasonTint(): void {
     const tint = seasonTint(seasonOfDay(this.bridge.state.day));
+    this.groundRT.setTint(tint);
     for (const sprite of this.treeSprites.values()) sprite.setTint(tint);
   }
 
@@ -378,7 +394,10 @@ export class WorldScene extends Phaser.Scene {
         openPanel('offline');
       }
       const note = this.bridge.pollStoryNote();
-      if (note) showToast(note, this.time.now);
+      if (note) {
+        showToast(note, this.time.now);
+        playSfx('whisper', 0.45);
+      }
       const rolled = this.bridge.tick(safeDelta).dayRolled;
       if (rolled) {
         this.onDayRolled();
@@ -404,7 +423,22 @@ export class WorldScene extends Phaser.Scene {
     drawNightOverlay(this.nightOverlay, this.bridge.state.minutes);
     this.updateNpcs();
     this.updateTarget();
+    this.panelSounds();
     this.syncDom();
+  }
+
+  private panelSounds(): void {
+    if (uiState.panel !== this.lastPanel) {
+      if (uiState.panel === 'none') playSfx('page', 0.3, 0.85);
+      else if (uiState.panel === 'dialog') playSfx('dialog', 0.45);
+      else if (uiState.panel === 'record' || uiState.panel === 'testimony') playSfx('whisper', 0.5);
+      else playSfx('page', 0.4);
+      this.lastPanel = uiState.panel;
+      this.lastCursor = uiState.cursor;
+    } else if (uiState.cursor !== this.lastCursor) {
+      this.lastCursor = uiState.cursor;
+      playSfx('page', 0.22, 1.2);
+    }
   }
 
   private onDayRolled(): void {
@@ -413,7 +447,7 @@ export class WorldScene extends Phaser.Scene {
     const season = seasonOfDay(state.day);
     if (season !== this.lastSeason) {
       this.lastSeason = season;
-      drawGround(this.groundG, this.map, this.bridge.state, season);
+      drawGround(this.groundRT, this.map, this.bridge.state, season, this.bridge.festivalToday());
       this.applySeasonTint();
       this.refreshTrees();
     }
@@ -481,8 +515,9 @@ export class WorldScene extends Phaser.Scene {
     if (this.walkClock >= 140) {
       this.walkClock = 0;
       this.walkFrame = this.walkFrame === 0 ? 1 : 0;
+      if (this.walkFrame === 1) playFootstep(this.stepCount++);
     }
-    this.player.setTexture(playerTextureKey(this.facing, this.walkFrame));
+    this.player.setTexture(CHARS_KEY, playerTextureKey(this.facing, this.walkFrame));
     const bob = !this.reducedMotion && this.walkFrame === 1 ? 1 : 0;
     this.player.setPosition(Math.round(this.px), Math.round(this.py) - bob);
     this.player.setDepth(this.py);
@@ -491,7 +526,7 @@ export class WorldScene extends Phaser.Scene {
   private setIdlePose(): void {
     this.walkClock = 0;
     this.walkFrame = 0;
-    this.player.setTexture(playerTextureKey(this.facing, 0));
+    this.player.setTexture(CHARS_KEY, playerTextureKey(this.facing, 0));
     this.player.setPosition(Math.round(this.px), Math.round(this.py));
     this.player.setDepth(this.py);
   }
@@ -625,8 +660,18 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private redrawCrops(): void {
-    drawCropsLayer(this.cropG, this.bridge, this.regionId);
-    drawDropsLayer(this.dropsG, this.bridge, this.regionId);
+    const parts: string[] = [];
+    for (const { x, y, tile } of regionTiles(this.bridge.state, this.regionId)) {
+      if (!tile.tilled && !tile.crop) continue;
+      parts.push(`${x},${y},${tile.tilled ? 1 : 0}${tile.watered ? 1 : 0}${tile.crop ? `${tile.crop.crop}${tile.crop.stage}` : ''}`);
+    }
+    for (const drop of this.bridge.drops()) {
+      if (drop.region === this.regionId) parts.push(`${drop.x},${drop.y},${drop.item}`);
+    }
+    const sig = parts.join('|');
+    if (sig === this.cropSig) return;
+    this.cropSig = sig;
+    drawCropsLayer(this.cropRT, this.bridge, this.regionId);
     this.lastTargetKey = -1;
   }
 
@@ -644,7 +689,7 @@ export class WorldScene extends Phaser.Scene {
     const season = seasonOfDay(this.bridge.state.day);
     if (season !== this.lastSeason) {
       this.lastSeason = season;
-      drawGround(this.groundG, this.map, this.bridge.state, season);
+      drawGround(this.groundRT, this.map, this.bridge.state, season, this.bridge.festivalToday());
       this.applySeasonTint();
     }
     this.refreshTrees();
@@ -683,6 +728,10 @@ export class WorldScene extends Phaser.Scene {
     if (this.justDown('V')) openPanel('testimony');
     if (this.justDown('N')) openPanel('newspaper');
     if (this.justDown('J')) openPanel('story');
+    if (this.justDown('M')) {
+      const muting = toggleSfxMuted();
+      showToast(muting ? '音效：关（按 M 开启）' : '音效：开', this.time.now);
+    }
     if (this.justDown('F')) this.doFishing();
     if (this.justDown('F2')) openPanel('slots');
     if (this.justDown('F1')) openPanel('help');
@@ -706,7 +755,9 @@ export class WorldScene extends Phaser.Scene {
     if (this.justDown('UP', 'W')) handlePanelKey('up', this.bridge, this.time.now);
     if (this.justDown('DOWN', 'S')) handlePanelKey('down', this.bridge, this.time.now);
     if (this.justDown('SPACE', 'E', 'ENTER')) {
+      const before = uiState.panel;
       handlePanelKey('confirm', this.bridge, this.time.now);
+      if (uiState.panel !== before) playSfx('stamp', 0.45);
     }
     if (this.justDown('ESC')) handlePanelKey('cancel', this.bridge, this.time.now);
     if (this.justDown('TAB') && uiState.panel === 'backpack') {
@@ -725,7 +776,18 @@ export class WorldScene extends Phaser.Scene {
   private doSpaceAction(): void {
     const { x, y } = this.targetTile();
     const kind = effectiveKindAt(this.map, this.bridge.state, x, y);
+    const tile = this.bridge.getTile(x, y);
+    const hadCrop = Boolean(tile.crop);
+    const hadTilled = Boolean(tile.tilled);
+    const hadDrop = this.bridge.dropsAt(x, y).length > 0;
     const result = this.bridge.spaceAction(x, y, kind);
+    if (result.ok) {
+      if (hadCrop || hadDrop) playSfx('harvest', 0.5);
+      else if (kind === 'tree') playSfx('chop', 0.55);
+      else if (kind === 'stone') playSfx('chop', 0.45, 1.3);
+      else if (hadTilled) playSfx('hoe', 0.4, 1.15);
+      else playSfx('hoe', 0.5);
+    }
     showToast(result.message, this.time.now);
     this.redrawCrops();
   }
@@ -747,6 +809,7 @@ export class WorldScene extends Phaser.Scene {
     }
     const water = this.bridge.waterIfPossible(x, y);
     if (water) {
+      if (water.ok) playSfx('water', 0.5);
       showToast(water.message, this.time.now);
       this.redrawCrops();
       return;
@@ -766,6 +829,7 @@ export class WorldScene extends Phaser.Scene {
   private doWarp(warp: Interactable): void {
     if (!warp.target) return;
     this.transitioning = true;
+    playSfx('page', 0.3, 0.9);
     const cam = this.cameras.main;
     const target = warp.target;
     const spawn = warp.spawn ?? null;
@@ -804,6 +868,7 @@ export class WorldScene extends Phaser.Scene {
         break;
       }
       case 'festival': {
+        playSfx('bell', 0.55);
         const kind = this.bridge.festivalKind();
         if (kind === 'summer_lantern' || kind === 'autumn_feast' || kind === 'winter_vigil') {
           this.openRitual(kind);
