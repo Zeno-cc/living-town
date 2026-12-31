@@ -2,21 +2,9 @@
 // 全部纯函数，不读时间、不用 Math.random。
 
 import { GIFT, MAX_HEART, seasonOfDay, weekOfDay } from './constants';
-import type { Season } from './state';
+import type { EventKind, Season } from './state';
 
-export type EventKind =
-  | 'greet'
-  | 'gift_correct'
-  | 'gift_wrong'
-  | 'ship_3plus'
-  | 'quest_done'
-  | 'festival_absent'
-  | 'late_night'
-  | 'refuse_invite'
-  | 'threshold_heart'
-  | 'rumor_false'
-  | 'npc_event'
-  | 'player_said';
+export type { EventKind };
 
 export const IMPORTANCE: Record<EventKind, number> = {
   greet: 1,
@@ -122,7 +110,11 @@ export interface MemoryBank {
   reflections: Reflection[];
   chronicle: ChronicleEntry[];
   pendingMention: string[];
+  /** 压编年史时的可回溯事件流水（cap 48）。 */
+  eventLog: WorldEvent[];
 }
+
+export const EVENT_LOG_CAPACITY = 48;
 
 export function createMemoryBank(): MemoryBank {
   return {
@@ -131,7 +123,20 @@ export function createMemoryBank(): MemoryBank {
     reflections: [],
     chronicle: [],
     pendingMention: [],
+    eventLog: [],
   };
+}
+
+function recordEventLog(bank: MemoryBank, event: WorldEvent): void {
+  if (bank.eventLog.some((entry) => entry.id === event.id)) return;
+  bank.eventLog.push(event);
+  while (bank.eventLog.length > EVENT_LOG_CAPACITY) {
+    let lowest = 0;
+    for (let i = 1; i < bank.eventLog.length; i += 1) {
+      if (bank.eventLog[i].importance < bank.eventLog[lowest].importance) lowest = i;
+    }
+    bank.eventLog.splice(lowest, 1);
+  }
 }
 
 export function decayedWeight(event: WorldEvent, day: number): number {
@@ -183,6 +188,7 @@ export function rememberEvent(
   options: RememberOptions = {},
 ): 'pinned' | 'episodic' {
   const day = options.day ?? event.day;
+  recordEventLog(bank, event);
   if (shouldPin(event, options)) {
     if (bank.pinned.length >= MEMORY_CAPACITY.pinned) {
       let lowestIndex = 0;
