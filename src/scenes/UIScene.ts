@@ -9,6 +9,10 @@ import {
   lanternChoices,
   mapRowText,
   recordRowText,
+  testimonyRowText,
+  newspaperRowText,
+  offlineRowText,
+  porchRowText,
   SHOP_ROW_COUNT,
   shopRowText,
   slotRowText,
@@ -364,6 +368,18 @@ export class UIScene extends Phaser.Scene {
       case 'record':
         this.drawRecord();
         break;
+      case 'testimony':
+        this.drawTestimony();
+        break;
+      case 'newspaper':
+        this.drawNewspaper();
+        break;
+      case 'offline':
+        this.drawOffline();
+        break;
+      case 'porch':
+        this.drawPorch();
+        break;
       default:
         break;
     }
@@ -376,10 +392,104 @@ export class UIScene extends Phaser.Scene {
     rows.slice(0, 10).forEach((line, index) => {
       this.addPanelText(112, 60 + index * 14, line, { fontSize: '8px' });
     });
-    this.addPanelText(112, 206, '走近居民家就能记下一扇窗 · Esc 关闭', {
+    this.addPanelText(112, 194, '镇民评价', { fontStyle: 'bold', fontSize: '8px' });
+    this.bridge
+      .evaluationLines()
+      .slice(0, 3)
+      .forEach((line, index) => {
+        this.addPanelText(112, 208 + index * 9, line, { fontSize: '7px' });
+      });
+    this.addPanelText(112, 236, '走近居民家就能记下一扇窗 · Esc 关闭', {
       fontSize: '7px',
       color: '#7a4a3a',
     });
+  }
+
+  private drawTestimony(): void {
+    this.panelBox(56, 22, 368, 226);
+    this.addPanelText(68, 30, '口供板 · 软木板', { fontStyle: 'bold' });
+    if (!this.bridge.boardOpen()) {
+      this.addPanelText(68, 56, '这块木板第 3 天才挂出来。', { fontSize: '8px' });
+      this.addPanelText(68, 222, 'Esc 关闭', { fontSize: '7px', color: '#7a4a3a' });
+      return;
+    }
+    const cards = this.bridge.boardCardRows();
+    const questions = this.bridge.boardQuestions();
+    const total = cards.length + questions.length + 1;
+    const start = Math.max(0, uiState.cursor - 10);
+    for (let i = start; i < Math.min(total, start + 12); i += 1) {
+      const y = 50 + (i - start) * 14;
+      const active = uiState.cursor === i;
+      this.rowHighlight(62, y - 2, 354, active);
+      this.addPanelText(68, y, `${active ? '▶ ' : '  '}${testimonyRowText(i, this.bridge)}`, {
+        fontSize: '7px',
+      });
+    }
+    this.addPanelText(68, 222, '↑↓ 选卡 · 空格 钉/验证/交付 · Esc 关闭', {
+      fontSize: '7px',
+      color: '#7a4a3a',
+    });
+  }
+
+  private drawNewspaper(): void {
+    this.panelBox(70, 26, 340, 218);
+    this.addPanelText(82, 34, '每日镇报', { fontStyle: 'bold' });
+    const page = this.bridge.newspaper();
+    if (page) {
+      this.addPanelText(82, 52, page.title, { fontSize: '10px', fontStyle: 'bold' });
+      this.addPanelText(82, 72, page.action, { fontSize: '8px', wordWrap: { width: 316 } });
+      this.addPanelText(82, 102, page.rumor, { fontSize: '8px', wordWrap: { width: 316 } });
+      this.addPanelText(82, 132, page.tomorrow, { fontSize: '8px', wordWrap: { width: 316 } });
+      this.addPanelText(290, 170, `〔${page.seal}〕`, { fontSize: '9px', color: '#a8322a' });
+    } else {
+      this.addPanelText(82, 52, '还没有镇报，睡一觉就有了。', { fontSize: '8px' });
+    }
+    for (let i = 0; i < 3; i += 1) {
+      const y = 160 + i * 16;
+      const active = uiState.cursor === i;
+      this.rowHighlight(76, y - 2, 328, active);
+      this.addPanelText(82, y, `${active ? '▶ ' : '  '}${newspaperRowText(i, this.bridge)}`, {
+        fontSize: '8px',
+      });
+    }
+    this.addPanelText(82, 224, '480×270 PNG · ↑↓ 选择 · 空格 确认 · Esc 关闭', {
+      fontSize: '7px',
+      color: '#7a4a3a',
+    });
+  }
+
+  private drawOffline(): void {
+    this.panelBox(80, 50, 320, 170);
+    this.addPanelText(92, 58, `你不在的时候（${this.bridge.offlineLog().days} 天）`, {
+      fontStyle: 'bold',
+    });
+    const lines = this.bridge.offlineSummaryLines();
+    lines.slice(0, 3).forEach((line, index) => {
+      this.addPanelText(92, 86 + index * 24, line, { fontSize: '9px', wordWrap: { width: 296 } });
+    });
+    if (lines.length === 0) {
+      this.addPanelText(92, 86, '镇上没什么变化。', { fontSize: '9px' });
+    }
+    this.addPanelText(92, 190, '作物没枯，高好感的邻居替你浇了水 · 空格 知道了', {
+      fontSize: '7px',
+      color: '#7a4a3a',
+    });
+  }
+
+  private drawPorch(): void {
+    this.panelBox(80, 50, 320, 170);
+    this.addPanelText(92, 58, '门廊 · 23:00', { fontStyle: 'bold' });
+    this.addPanelText(92, 78, '敲门声两下。阿歌的口琴动机在门外响起。', {
+      fontSize: '8px',
+      wordWrap: { width: 296 },
+    });
+    for (let i = 0; i < 2; i += 1) {
+      const y = 124 + i * 22;
+      const active = uiState.cursor === i;
+      this.rowHighlight(86, y - 3, 308, active);
+      this.addPanelText(92, y, `${active ? '▶ ' : '  '}${porchRowText(i)}`, { fontSize: '8px' });
+    }
+    this.addPanelText(92, 190, '↑↓ 选择 · 空格 确认', { fontSize: '7px', color: '#7a4a3a' });
   }
 
   private drawCraft(): void {
@@ -618,6 +728,7 @@ export class UIScene extends Phaser.Scene {
       'I                背包',
       'C / B / G        制作 / 共建基金 / 留声机',
       'F                河边钓鱼（甩竿 / 收杆）',
+      'V / N            口供板 / 每日镇报',
       'F2               存档槽',
       'F1               帮助',
       'Esc              关闭面板',

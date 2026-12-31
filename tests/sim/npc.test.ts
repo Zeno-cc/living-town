@@ -395,6 +395,7 @@ describe('memory bank isolation', () => {
       reflections: [],
       chronicle: [],
       pendingMention: [],
+      eventLog: [],
     });
   });
 });

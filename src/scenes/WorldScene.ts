@@ -194,7 +194,7 @@ export class WorldScene extends Phaser.Scene {
     // 键盘
     const keyboard = this.input.keyboard!;
     this.keys = keyboard.addKeys(
-      'W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,E,ONE,TWO,TAB,I,ESC,ENTER,F1,F2,C,B,G,F',
+      'W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,E,ONE,TWO,TAB,I,ESC,ENTER,F1,F2,C,B,G,F,V,N',
     ) as KeyMap;
     keyboard.on('keydown', (event: KeyboardEvent) => {
       if (uiState.inputMode) {
@@ -370,6 +370,13 @@ export class WorldScene extends Phaser.Scene {
     }
 
     if (uiState.panel === 'none') {
+      if (this.bridge.porchWaiting()) {
+        this.bridge.porchKnock();
+        openPanel('porch');
+        showToast('敲门声两下 · 门外是阿歌', this.time.now);
+      } else if (this.bridge.state.offline.shown === false) {
+        openPanel('offline');
+      }
       const rolled = this.bridge.tick(safeDelta).dayRolled;
       if (rolled) {
         this.onDayRolled();
@@ -671,6 +678,8 @@ export class WorldScene extends Phaser.Scene {
     if (this.justDown('C')) openPanel('craft');
     if (this.justDown('B')) openPanel('fund');
     if (this.justDown('G')) openPanel('record');
+    if (this.justDown('V')) openPanel('testimony');
+    if (this.justDown('N')) openPanel('newspaper');
     if (this.justDown('F')) this.doFishing();
     if (this.justDown('F2')) openPanel('slots');
     if (this.justDown('F1')) openPanel('help');

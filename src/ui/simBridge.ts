@@ -12,6 +12,7 @@ import {
   ENERGY_COST,
   FESTIVAL,
   GAME_MINUTES_PER_REAL_MS,
+  LATE_NIGHT,
   MAX_HEART,
   PLAYER_START,
   REGION_SIZE,
@@ -75,6 +76,7 @@ import {
   createRumor,
   createRumorBook,
   spreadRumor as bookSpreadRumor,
+  verifyRumor,
   type CreateRumorInput,
   type RumorBook,
   type RumorRecord,
@@ -157,7 +159,81 @@ import {
   type RecordId,
 } from '../sim/gramophone';
 import { createNewSave } from '../sim/save';
-import { createScheduleRunner, type Position, type ScheduleRunner } from '../sim/schedule';
+import {
+  buildChronicle,
+  chronicleMentionLine,
+  consumeChronicleMention,
+  isChronicleDayAfter,
+  scheduleChronicleMentions,
+  writeChronicle,
+} from '../sim/chronicle';
+import {
+  inferredRumorInput,
+  observersOf,
+  observedRumorsFor,
+  shouldInfer,
+  type PlayerActionKind,
+} from '../sim/witness';
+import {
+  BOARD_UNLOCK_DAY,
+  askQuestion,
+  boardRows,
+  boardUnlocked,
+  canDeliver,
+  deliverCard,
+  failVerify,
+  findCard,
+  linkCards as boardLinkCards,
+  pinCard as boardPinCard,
+  syncBoard,
+  verifyCard,
+  withinVerifyRange,
+  VERIFY_REWARD_GOLD,
+  VERIFY_REWARD_HEARTS,
+  type BoardRow,
+} from '../sim/board';
+import {
+  LETTER_DELIVER_HEARTS,
+  LETTER_INFER_HEART_PENALTY,
+  LETTER_RECEIVER_LINES,
+  deliverLetter,
+  ensureLetterBook,
+  letterRumorClaim,
+  openLetter as openLetterItem,
+  pendingLetters,
+  settleLetterInferences,
+} from '../sim/letters';
+import {
+  computeReputation,
+  evaluationLines as reputationEvaluationLines,
+  sleepVerdict,
+  townEvaluation,
+  type Evaluation,
+} from '../sim/reputation';
+import {
+  acknowledgeOffline,
+  hasCaretaker,
+  offlineDaysBetween,
+  recordOffline,
+  waterOnReturn,
+} from '../sim/offline';
+import { buildNewspaper, newspaperShareText } from '../sim/newspaper';
+import {
+  PORCH_CLAIM,
+  PORCH_ITEM,
+  PORCH_ITEM_NAME,
+  PORCH_RUMOR_CONFIDENCE,
+  BOARD_TUTORIAL_FLAG,
+  knockPorch,
+  porchActive,
+  porchSlipAvailable,
+  resolvePorch,
+  settlePorchSleep,
+  slipNotes,
+  slipText,
+} from '../sim/porch';
+import { createScheduleRunner, nodeIndexAt, nodesForDay, type Position, type ScheduleRunner } from '../sim/schedule';
+import { getRegionMap, isSolidAt, projectSchedulePosition } from '../render/worldMap';
 import type {
   CropDef,
   CropId,
@@ -195,6 +271,7 @@ export interface SleepReport {
   day: number;
   payout: number;
   grown: number;
+  verdict: string;
 }
 
 export interface StorageLike {
@@ -288,7 +365,7 @@ export function advanceMinutes(state: GameState, minutes: number): ReturnType<ty
 
 export function sleepAndSettle(state: GameState): SleepReport {
   const report = simSleep(state);
-  return { day: report.day, payout: report.shippedGold, grown: report.grown };
+  return { day: report.day, payout: report.shippedGold, grown: report.grown, verdict: '' };
 }
 
 // ── 耕种 ───────────────────────────────────────────────
@@ -799,6 +876,66 @@ export class SimBridge {
     this.now = options.now ?? (() => Date.now());
     this.slot = options.slot ?? 0;
     this.rumorBook = createRumorBook(state.rumors.map(toRumorRecord));
+    this.loadMemories(state);
+    syncBoard(state.board, state.rumors);
+    this.applyOfflineReturn();
+  }
+
+  private loadMemories(state: GameState): void {
+    this.memories = {};
+    for (const [id, bank] of Object.entries(state.memories ?? {})) {
+      this.memories[id] = {
+        episodic: bank.episodic.slice(),
+        pinned: bank.pinned.slice(),
+        reflections: bank.reflections.slice(),
+        chronicle: bank.chronicle.slice(),
+        pendingMention: bank.pendingMention.slice(),
+        eventLog: bank.eventLog.slice(),
+      };
+    }
+  }
+
+  private syncMemories(): void {
+    const out: GameState['memories'] = {};
+    for (const [id, bank] of Object.entries(this.memories)) {
+      out[id] = {
+        episodic: bank.episodic.slice(),
+        pinned: bank.pinned.slice(),
+        reflections: bank.reflections.slice(),
+        chronicle: bank.chronicle.slice(),
+        pendingMention: bank.pendingMention.slice(),
+        eventLog: bank.eventLog.slice(),
+      };
+    }
+    this.state.memories = out;
+  }
+
+  /** M15：离开 ≥1 天，按种子确定性补算三行摘要；不惩罚作物，高好感居民代浇。 */
+  private applyOfflineReturn(): void {
+    const days = offlineDaysBetween(this.state.savedAt, this.now());
+    if (days < 1) return;
+    if (this.state.offline.shown === false && this.state.offline.days > 0) return;
+    const rumor = this.topPlayerRumor();
+    recordOffline(this.state, days, { names: npcs.map((npc) => npc.name), rumor });
+    if (hasCaretaker(this.state)) waterOnReturn(this.state);
+  }
+
+  offlineDays(): number {
+    return offlineDaysBetween(this.state.savedAt, this.now());
+  }
+
+  offlineLog() {
+    return this.state.offline;
+  }
+
+  offlineSummaryLines(): string[] {
+    return this.state.offline.lines.slice();
+  }
+
+  acknowledgeOffline(): void {
+    acknowledgeOffline(this.state);
+    this.touch();
+    this.save();
   }
 
   static createNew(
@@ -895,6 +1032,8 @@ export class SimBridge {
     this.giftCounts = {};
     this.eventSeq = 0;
     this.rumorBook = createRumorBook(next.rumors.map(toRumorRecord));
+    this.loadMemories(next);
+    syncBoard(next.board, next.rumors);
     this.touch();
   }
 
@@ -1014,19 +1153,109 @@ export class SimBridge {
       this.afterDayRoll();
       return { dayRolled: true };
     }
+    const before = this.state.minutes;
     advanceMinutes(this.state, delta);
+    if (before < LATE_NIGHT.fromMinutes && this.state.minutes >= LATE_NIGHT.fromMinutes) {
+      this.observeAction('wander', { time: '深夜' });
+    }
     return { dayRolled: false };
   }
 
   sleep(): SleepReport {
     const report = sleepAndSettle(this.state);
-    this.afterDayRoll();
+    this.processDayRoll();
+    report.verdict = this.state.reputation.verdict;
+    this.save();
+    this.touch();
     return report;
   }
 
   private afterDayRoll(): void {
+    this.processDayRoll();
     this.save();
     this.touch();
+  }
+
+  /** 日切：编年史 / 镇民评价 / 流言变异同步 / 错投的信推断 / 镇报 / 门廊 / 推断流言。 */
+  private processDayRoll(): void {
+    const day = this.state.day;
+    if (isChronicleDayAfter(day)) this.writeChronicles(day - 1);
+    ensureLetterBook(this.state, npcs.map((npc) => npc.id));
+    this.settleLetters(day);
+    syncBoard(this.state.board, this.state.rumors);
+    this.state.reputation = computeReputation(
+      this.state.rumors,
+      this.allPlayerEvents(),
+      day,
+    );
+    this.state.newspaper = buildNewspaper(this.state, {
+      action: this.lastActionLine(),
+      rumors: this.state.rumors,
+    });
+    settlePorchSleep(this.state);
+    this.settleInferred(day);
+    this.syncMemories();
+  }
+
+  private writeChronicles(chronicleDay: number): void {
+    const ids = npcs.map((npc) => npc.id);
+    for (const def of npcs) {
+      const bank = this.memoryFor(def.id);
+      const entry = buildChronicle(
+        this.state.seed,
+        def.id,
+        def.name,
+        chronicleDay,
+        bank,
+        this.rumors(),
+      );
+      writeChronicle(bank, entry);
+    }
+    scheduleChronicleMentions(this.state.seed, chronicleDay + 1, ids, this.memories);
+  }
+
+  private settleInferred(day: number): void {
+    for (const def of npcs) {
+      const npc = this.state.npcs[def.id];
+      if (!npc) continue;
+      const visited = this.state.flags[`visit:${def.id}:${day}`] === 1;
+      if (!shouldInfer(npc.hearts, visited)) continue;
+      bookAddRumor(this.rumorBook, createRumor(inferredRumorInput(day, def.id)));
+    }
+    this.syncRumors();
+  }
+
+  private settleLetters(day: number): void {
+    const hits = settleLetterInferences(this.state, day);
+    for (const letter of hits) {
+      const npc = this.ensureNpc(letter.to);
+      npc.hearts = Math.max(0, npc.hearts - LETTER_INFER_HEART_PENALTY);
+      this.remember(letter.to, 'refuse_invite', `${npcName(letter.to)}知道你拆了他的信`, ['player'], -1);
+    }
+  }
+
+  private allPlayerEvents(): GameState['memories'][string]['eventLog'] {
+    const out: GameState['memories'][string]['eventLog'] = [];
+    for (const bank of Object.values(this.memories)) {
+      for (const event of bank.eventLog) {
+        if (!event.subjects.includes('player') && event.actor !== 'player') continue;
+        if (out.some((seen) => seen.id === event.id)) continue;
+        out.push(event);
+      }
+    }
+    return out;
+  }
+
+  private lastActionLine(): string {
+    let text = '';
+    for (const bank of Object.values(this.memories)) {
+      for (const event of bank.eventLog) {
+        if (!event.text) continue;
+        if (!event.subjects.includes('player')) continue;
+        text = event.text;
+      }
+    }
+    return text || `第 ${this.state.day} 天，镇上照旧。`;
   }
 
   // ── 背包 ───────────────────────────────────────────────
@@ -1076,7 +1305,9 @@ export class SimBridge {
   }
 
   chop(x: number, y: number, kind: TileKind | undefined): ActionResult {
-    return this.apply(chopTree(this.state, x, y, kind, this.region()));
+    const result = this.apply(chopTree(this.state, x, y, kind, this.region()));
+    if (result.ok) this.observeAction('chop');
+    return result;
   }
 
   clearStone(x: number, y: number, kind: TileKind | undefined): ActionResult {
@@ -1133,7 +1364,9 @@ export class SimBridge {
   }
 
   shipAll(): ActionResult {
-    return this.apply(shipAll(this.state));
+    const result = this.apply(shipAll(this.state));
+    if (result.ok) this.observeAction('ship', { number: 1 });
+    return result;
   }
 
   acceptBoardQuest(id: string): ActionResult {
@@ -1238,6 +1471,7 @@ export class SimBridge {
       npc.y = pos.y;
     }
     this.remember(npcId, 'greet', `${npcName(npcId)}和农场主打过招呼`, ['player']);
+    this.state.flags[`visit:${npcId}:${this.state.day}`] = 1;
     this.touch();
   }
 
@@ -1255,6 +1489,9 @@ export class SimBridge {
     kind: EventKind,
     text: string,
     subjects: string[] = [],
+    valence: -1 | 0 | 1 = 0,
+    pin = false,
+    importance?: number,
   ): void {
     this.eventSeq += 1;
     const event = makeEvent({
@@ -1264,8 +1501,12 @@ export class SimBridge {
       actor: npcId,
       subjects,
       text,
+      valence,
+      pin,
+      importance,
     });
     rememberEvent(this.memoryFor(npcId), event, { ownerId: npcId });
+    this.syncMemories();
   }
 
   memory(): Record<string, MemoryBank> {
@@ -1294,7 +1535,9 @@ export class SimBridge {
       result.correct ? 'gift_correct' : 'gift_wrong',
       `农场主送了${item}`,
       ['player'],
+      result.correct ? 1 : -1,
     );
+    this.observeAction('gift');
     this.touch();
     this.save();
     return ok(
@@ -1309,6 +1552,7 @@ export class SimBridge {
   seedRumor(input: CreateRumorInput): RumorRecord {
     const rumor = bookAddRumor(this.rumorBook, createRumor(input));
     this.syncRumors();
+    syncBoard(this.state.board, this.state.rumors);
     return rumor;
   }
 
@@ -1319,7 +1563,10 @@ export class SimBridge {
       to,
       day: this.state.day,
     });
-    if (next) this.syncRumors();
+    if (next) {
+      this.syncRumors();
+      syncBoard(this.state.board, this.state.rumors);
+    }
     return next;
   }
 
@@ -1353,12 +1600,31 @@ export class SimBridge {
       const line = this.lastMemoryLine(npcId);
       if (line !== undefined) mergedContext.memoryLine = line;
     }
-    return templateReply({
+    const reply = templateReply({
       npc,
       intent,
       hearts: npcState?.hearts ?? 0,
       context: mergedContext,
     });
+    const bank = this.memories[npcId];
+    if (bank) {
+      const mention = consumeChronicleMention(bank);
+      if (mention) {
+        reply.say = chronicleMentionLine(mention, this.mentionEventText(bank, mention.refs));
+        this.syncMemories();
+      }
+    }
+    return reply;
+  }
+
+  private mentionEventText(bank: MemoryBank, refs: readonly string[]): string | undefined {
+    for (const ref of refs) {
+      const event = [...bank.pinned, ...bank.episodic, ...bank.eventLog].find(
+        (item) => item.id === ref,
+      );
+      if (event) return event.text;
+    }
+    return undefined;
   }
 
   npcLine(
@@ -1735,6 +2001,293 @@ export class SimBridge {
     return bgmLayer(this.state);
   }
 
+  // ── M01 季末编年史 ─────────────────────────────────────
+
+  chronicleOf(npcId: string) {
+    const bank = this.memories[npcId];
+    if (!bank || bank.chronicle.length === 0) return null;
+    return bank.chronicle[bank.chronicle.length - 1];
+  }
+
+  chronicleAnchors(): { npcId: string; anchor: string }[] {
+    return npcs
+      .map((npc) => ({ npcId: npc.id, anchor: this.chronicleOf(npc.id)?.anchor ?? '' }))
+      .filter((row) => row.anchor.length > 0);
+  }
+
+  // ── M02 口供板 ─────────────────────────────────────────
+
+  boardOpen(): boolean {
+    return boardUnlocked(this.state.day);
+  }
+
+  boardCardRows(): BoardRow[] {
+    return boardRows(this.state.board);
+  }
+
+  boardQuestions() {
+    return this.state.board.questions.slice();
+  }
+
+  pinBoardCard(cardId: string, npcId: string): ActionResult {
+    if (!this.boardOpen()) return fail(`口供板第 ${BOARD_UNLOCK_DAY} 天才挂出来`);
+    const card = boardPinCard(this.state.board, cardId, npcId);
+    if (!card) return fail('没有这张卡片');
+    this.touch();
+    this.save();
+    return ok(`把「${card.claim}」钉到了${npcName(npcId)}名下`);
+  }
+
+  linkBoardCards(aId: string, bId: string): ActionResult {
+    if (!this.boardOpen()) return fail(`口供板第 ${BOARD_UNLOCK_DAY} 天才挂出来`);
+    const question = boardLinkCards(this.state.board, aId, bId);
+    if (!question) return fail('这两条说法对不上同一个话题，连不起来');
+    this.touch();
+    this.save();
+    return ok(`连出一条问号：${question.claimA} / ${question.claimB}`);
+  }
+
+  askBoardQuestion(questionId: string): ActionResult {
+    const question = askQuestion(this.state.board, questionId);
+    if (!question) return fail('没有这张问号卡');
+    this.touch();
+    this.save();
+    return ok(`把问号带到了${npcName(question.subject)}面前`);
+  }
+
+  /** 口供板验证：在 NPC 当前日程节点的时间与 8 格内，算看到证据。 */
+  verifyBoardCard(cardId: string, npcId: string): ActionResult {
+    if (!this.boardOpen()) return fail(`口供板第 ${BOARD_UNLOCK_DAY} 天才挂出来`);
+    const card = findCard(this.state.board, cardId);
+    if (!card) return fail('没有这张卡片');
+    if (card.status === 'verified') return fail('这条已经验证过了');
+    const def = schedules.npcs[npcId];
+    if (!def) return fail('没有这个居民');
+    const nodes = nodesForDay(def, this.state.day);
+    const node = nodes[nodeIndexAt(nodes, this.state.minutes)];
+    const spot = projectSchedulePosition(node.place, node.x, node.y);
+    const inRange =
+      spot.region === this.region() &&
+      withinVerifyRange(
+        { x: spot.x, y: spot.y, from: node.from, to: node.to },
+        this.state.player,
+        this.state.minutes,
+      );
+    if (!inRange) {
+      failVerify(this.state.board, cardId);
+      this.touch();
+      this.save();
+      return fail(`证据不足：「${card.claim}」被打上了问号（confidence −0.2）`);
+    }
+    verifyCard(this.state.board, cardId, this.state.day);
+    const rumor = this.rumorBook.rumors.find((entry) => entry.id === card.rumorId);
+    if (rumor) {
+      const index = this.rumorBook.rumors.indexOf(rumor);
+      this.rumorBook.rumors[index] = verifyRumor(rumor);
+      this.syncRumors();
+    }
+    this.eventSeq += 1;
+    const event = makeEvent({
+      seq: this.eventSeq,
+      day: this.state.day,
+      kind: 'player_said',
+      actor: npcId,
+      subjects: ['player'],
+      text: `证实了：${card.claim}`,
+      valence: card.valence,
+      pin: true,
+      importance: 8,
+    });
+    rememberEvent(this.memoryFor(npcId), event, { ownerId: npcId, mention: true });
+    this.syncMemories();
+    syncBoard(this.state.board, this.state.rumors);
+    this.touch();
+    this.save();
+    return ok(`验证通过：「${card.claim}」写进了${npcName(npcId)}的钉选记忆（confidence 1.0，ttl +2）`);
+  }
+
+  deliverBoardCard(cardId: string): ActionResult {
+    const card = findCard(this.state.board, cardId);
+    if (!card || !canDeliver(card)) return fail('只有验证过、钉了人的卡片才能交付');
+    const npcId = card.pinnedTo as string;
+    deliverCard(this.state.board, cardId);
+    this.state.gold += VERIFY_REWARD_GOLD;
+    const npc = this.ensureNpc(npcId);
+    npc.hearts = Math.min(MAX_HEART, npc.hearts + VERIFY_REWARD_HEARTS);
+    this.remember(npcId, 'quest_done', `农场主交付了流言验证：${card.claim}`, ['player'], 1, true);
+    this.touch();
+    this.save();
+    return ok(`把验证结果交给了${npcName(npcId)}（+${VERIFY_REWARD_GOLD} 金币）`);
+  }
+
+  // ── M03 见证视野 ───────────────────────────────────────
+
+  private blockedFor(region: RegionId): (x: number, y: number) => boolean {
+    const map = getRegionMap(region);
+    return (x: number, y: number) => isSolidAt(map, this.state, x, y);
+  }
+
+  private npcWorldPos(npcId: string): { region: RegionId; x: number; y: number } | null {
+    const pos = this.npcPosition(npcId);
+    if (!pos) return null;
+    return projectSchedulePosition(pos.place, pos.x, pos.y);
+  }
+
+  /** 玩家当下做的事只有在居民视野里（白天 8 格、夜里 4 格、不穿墙）才产生 observed。 */
+  observeAction(kind: PlayerActionKind, detail: Record<string, number | string> = {}): string[] {
+    const player = { x: this.state.player.x, y: this.state.player.y, region: this.region() };
+    const blocked = this.blockedFor(player.region);
+    const observers = [];
+    for (const def of npcs) {
+      const spot = this.npcWorldPos(def.id);
+      if (!spot) continue;
+      observers.push({ id: def.id, x: spot.x, y: spot.y, region: spot.region });
+    }
+    const witnesses = observersOf(observers, player, this.state.minutes, blocked);
+    if (witnesses.length === 0) return [];
+    const rumorDetail: Record<string, number | string> = { ...detail };
+    for (const rumor of observedRumorsFor(
+      this.state.day,
+      witnesses,
+      kind,
+      rumorDetail as { number?: number; degree?: string; time?: string },
+    )) {
+      bookAddRumor(this.rumorBook, rumor);
+    }
+    this.syncRumors();
+    syncBoard(this.state.board, this.state.rumors);
+    this.touch();
+    this.save();
+    return witnesses;
+  }
+
+  // ── M05 错投的信 ───────────────────────────────────────
+
+  lettersToday() {
+    ensureLetterBook(this.state, npcs.map((npc) => npc.id));
+    return this.state.letters.letters.slice();
+  }
+
+  pendingLetters() {
+    return pendingLetters(this.state.letters);
+  }
+
+  deliverLetter(id: string): ActionResult {
+    const letter = deliverLetter(this.state.letters, id);
+    if (!letter) return fail('这封信已经不在门口了');
+    const npc = this.ensureNpc(letter.to);
+    npc.hearts = Math.min(MAX_HEART, npc.hearts + LETTER_DELIVER_HEARTS);
+    this.remember(letter.to, 'gift_correct', `${npcName(letter.to)}收下了那封错投的信`, ['player'], 1, true, 8);
+    const line = LETTER_RECEIVER_LINES[this.state.day % LETTER_RECEIVER_LINES.length];
+    this.touch();
+    this.save();
+    return ok(`${npcName(letter.to)}：「${line}」`);
+  }
+
+  openLetter(id: string): ActionResult {
+    const letter = openLetterItem(this.state.letters, id, this.state.day);
+    if (!letter) return fail('这封信已经不在门口了');
+    this.seedRumor({
+      id: `letter_rumor_${letter.id}`,
+      subject: letter.to,
+      claim: letterRumorClaim(letter, npcName(letter.from)),
+      detail: { time: '今天' },
+      valence: -1,
+      origin: 'player',
+      source: 'player',
+      confidence: 0.7,
+      refs: [letter.id],
+    });
+    this.touch();
+    this.save();
+    return ok(`信里只有一句话：${letter.secret}`);
+  }
+
+  // ── M12 镇民评价 ───────────────────────────────────────
+
+  reputation() {
+    return this.state.reputation;
+  }
+
+  evaluation(): Evaluation[] {
+    return townEvaluation(this.state.rumors);
+  }
+
+  evaluationLines(): string[] {
+    return reputationEvaluationLines(this.state.rumors);
+  }
+
+  sleepVerdictLine(): string {
+    return sleepVerdict(this.state.reputation).verdict;
+  }
+
+  private topPlayerRumor(): Rumor | undefined {
+    return this.state.rumors
+      .filter((rumor) => rumor.subject === 'player')
+      .slice()
+      .sort((a, b) => b.confidence - a.confidence || (a.id < b.id ? -1 : 1))[0];
+  }
+
+  // ── M16 每日镇报 ───────────────────────────────────────
+
+  newspaper() {
+    return this.state.newspaper;
+  }
+
+  newspaperText(): string {
+    return this.state.newspaper ? newspaperShareText(this.state.newspaper) : '';
+  }
+
+  // ── M17 第一夜门廊访客 ─────────────────────────────────
+
+  porchWaiting(): boolean {
+    return porchActive(this.state);
+  }
+
+  porchKnock(): boolean {
+    const knocked = knockPorch(this.state);
+    if (knocked) this.touch();
+    return knocked;
+  }
+
+  porchListen(): ActionResult {
+    const outcome = resolvePorch(this.state, 'listen');
+    if (!outcome.ok) return fail(outcome.message);
+    this.seedRumor({
+      id: `porch_${this.state.day}`,
+      subject: 'player',
+      claim: PORCH_CLAIM,
+      detail: { time: '今晚' },
+      valence: 1,
+      origin: 'observed',
+      source: 'age',
+      confidence: PORCH_RUMOR_CONFIDENCE,
+      refs: [`e_${this.state.day}_porch`],
+    });
+    this.addItem(PORCH_ITEM, 1);
+    this.touch();
+    this.save();
+    return ok(`阿歌：「${outcome.message}」他留下了 1 个${PORCH_ITEM_NAME}。`);
+  }
+
+  porchIgnore(): ActionResult {
+    const outcome = resolvePorch(this.state, 'ignore');
+    if (!outcome.ok) return fail(outcome.message);
+    this.touch();
+    this.save();
+    return ok(outcome.message);
+  }
+
+  porchSlip(): { notes: number[]; text: string } | null {
+    if (!porchSlipAvailable(this.state)) return null;
+    const notes = slipNotes(this.npcMotif('age'));
+    return { notes, text: slipText(notes) };
+  }
+
+  boardTutorial(): boolean {
+    return this.state.flags[BOARD_TUTORIAL_FLAG] === 1;
+  }
+
   // ── 引导与存档 ─────────────────────────────────────────
 
   markMoved(): void {
@@ -1758,6 +2311,7 @@ export class SimBridge {
     if (!this.storage) return;
     this.state.savedAt = this.now();
     this.syncRumors();
+    this.syncMemories();
     try {
       saveToStorage(asSaveStorage(this.storage), this.state, this.slot);
     } catch {
