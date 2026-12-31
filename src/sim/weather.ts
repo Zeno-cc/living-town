@@ -3,6 +3,7 @@
 
 import { WEATHER } from './constants';
 import { createRng, deriveSeed } from './rng';
+import { rainDeltaFor } from './traits';
 import type { GameState, Weather } from './state';
 
 export const WEATHER_NAMES: Record<Weather, string> = {
@@ -10,9 +11,13 @@ export const WEATHER_NAMES: Record<Weather, string> = {
   rainy: '雨',
 };
 
+export function rainChanceFor(seed: number): number {
+  return Math.min(0.9, Math.max(0.05, WEATHER.rainChance + rainDeltaFor(seed)));
+}
+
 export function weatherForDay(seed: number, day: number): Weather {
   const roll = createRng(deriveSeed(seed, `weather:${day}`), 'weather').next();
-  return roll < WEATHER.rainChance ? 'rainy' : 'sunny';
+  return roll < rainChanceFor(seed) ? 'rainy' : 'sunny';
 }
 
 export function weatherOf(state: GameState): Weather {

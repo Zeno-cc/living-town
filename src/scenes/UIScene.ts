@@ -3,12 +3,18 @@ import { CROPS, MAX_ENERGY, SEASON_NAMES, seasonOfDay } from '../sim/constants';
 import type { CropId } from '../sim/state';
 import {
   boardRowText,
+  craftRowText,
   dialogOptions,
+  fundRowText,
+  lanternChoices,
+  mapRowText,
+  recordRowText,
   SHOP_ROW_COUNT,
   shopRowText,
   slotRowText,
   SLOT_ROW_COUNT,
 } from '../input/panelKeys';
+import { VIGIL_PICK, VIGIL_WORDS } from '../sim/rituals';
 import { PALETTE, hex } from '../render/palette';
 import { REGION_NAMES } from '../sim/regions';
 import { WEATHER_NAMES } from '../sim/weather';
@@ -90,7 +96,7 @@ export class UIScene extends Phaser.Scene {
       .setDepth(11);
     this.energyLabel = this.add.text(6, 255, '体力', textStyle({ fontSize: '8px', color: '#f4ecd8' })).setDepth(11);
     this.hintText = this.add
-      .text(474, 257, 'Tab 背包 · F1 帮助', textStyle({ fontSize: '7px', color: '#f4ecd8' }))
+      .text(474, 257, 'Tab 地图 · I 背包 · C 制作 · F1 帮助', textStyle({ fontSize: '7px', color: '#f4ecd8' }))
       .setOrigin(1, 0)
       .setDepth(11);
 
@@ -132,6 +138,59 @@ export class UIScene extends Phaser.Scene {
     this.drawTutorial();
     this.drawToast(time);
     this.drawMarket();
+    this.drawFishing();
+    this.drawCalendar();
+  }
+
+  // ── 钓鱼进度条 ─────────────────────────────────────────
+
+  private drawFishing(): void {
+    const fishing = this.bridge.fishing;
+    if (!fishing || !fishing.active) {
+      if (this.marketSig.startsWith('fish')) {
+        this.marketG.clear();
+        this.marketText.setVisible(false);
+      }
+      return;
+    }
+    const g = this.marketG;
+    g.clear();
+    g.fillStyle(INK, 0.88);
+    g.fillRect(140, 34, 200, 22);
+    g.fillStyle(hex(PALETTE.seasonSpring), 1);
+    g.fillRect(148 + fishing.zoneStart * 180, 44, fishing.zoneWidth * 180, 8);
+    g.fillStyle(SEAL, 1);
+    g.fillRect(148 + fishing.cursor * 180, 40, 2, 14);
+    this.marketText
+      .setText('F 收杆 · 光标落在绿区')
+      .setPosition(240, 36)
+      .setVisible(true);
+    this.marketSig = 'fish';
+  }
+
+  private drawCalendar(): void {
+    const show = this.bridge.state.day === 1 && uiState.panel === 'none';
+    if (!show) {
+      if (this.marketSig === 'calendar') {
+        this.marketSig = '';
+        this.marketG.clear();
+        this.marketText.setVisible(false);
+      }
+      return;
+    }
+    if (this.marketSig === 'calendar') return;
+    this.marketSig = 'calendar';
+    const lines = this.bridge.calendarLines();
+    const g = this.marketG;
+    g.clear();
+    g.fillStyle(PAPER, 0.94);
+    g.fillRect(300, 28, 172, 18 + lines.length * 12);
+    g.lineStyle(1, INK, 1);
+    g.strokeRect(300, 28, 172, 18 + lines.length * 12);
+    this.marketText
+      .setText(lines.slice(0, 6).join(' · '))
+      .setPosition(386, 36)
+      .setVisible(true);
   }
 
   // ── 春分集市 HUD ───────────────────────────────────────
@@ -284,9 +343,154 @@ export class UIScene extends Phaser.Scene {
       case 'slots':
         this.drawSlots();
         break;
+      case 'map':
+        this.drawMap();
+        break;
+      case 'craft':
+        this.drawCraft();
+        break;
+      case 'fund':
+        this.drawFund();
+        break;
+      case 'lantern':
+        this.drawLantern();
+        break;
+      case 'feast':
+        this.drawFeast();
+        break;
+      case 'vigil':
+        this.drawVigil();
+        break;
+      case 'record':
+        this.drawRecord();
+        break;
       default:
         break;
     }
+  }
+
+  private drawMap(): void {
+    this.panelBox(100, 32, 280, 196);
+    this.addPanelText(112, 40, '手绘地图 · 今天的窗灯', { fontStyle: 'bold' });
+    const rows = mapRowText(this.bridge.seenWindows());
+    rows.slice(0, 10).forEach((line, index) => {
+      this.addPanelText(112, 60 + index * 14, line, { fontSize: '8px' });
+    });
+    this.addPanelText(112, 206, '走近居民家就能记下一扇窗 · Esc 关闭', {
+      fontSize: '7px',
+      color: '#7a4a3a',
+    });
+  }
+
+  private drawCraft(): void {
+    this.panelBox(100, 44, 280, 172);
+    this.addPanelText(112, 52, '制作 · 工作台', { fontStyle: 'bold' });
+    for (let i = 0; i < this.bridge.recipes().length + 1; i += 1) {
+      const y = 76 + i * 18;
+      const active = uiState.cursor === i;
+      this.rowHighlight(106, y - 3, 268, active);
+      this.addPanelText(112, y, `${active ? '▶ ' : '  '}${craftRowText(i, this.bridge)}`, {
+        fontSize: '8px',
+      });
+    }
+    this.addPanelText(112, 196, '↑↓ 选择 · 空格 制作 · Esc 关闭', { fontSize: '7px', color: '#7a4a3a' });
+  }
+
+  private drawFund(): void {
+    this.panelBox(80, 40, 320, 180);
+    this.addPanelText(92, 48, '共建基金账本', { fontStyle: 'bold' });
+    this.addPanelText(92, 62, `社区感 ${this.bridge.communityScore()}/100 · 金币 ${Math.round(this.bridge.state.gold)}`, {
+      fontSize: '8px',
+    });
+    if (!this.bridge.ledgerOpen()) {
+      this.addPanelText(92, 86, '账本只在每季最后一天（第 28 天）贴出来。', { fontSize: '8px' });
+    }
+    for (let i = 0; i < 4; i += 1) {
+      const y = 96 + i * 18;
+      const active = uiState.cursor === i;
+      this.rowHighlight(86, y - 3, 308, active);
+      this.addPanelText(92, y, `${active ? '▶ ' : '  '}${fundRowText(i, this.bridge)}`, {
+        fontSize: '8px',
+      });
+    }
+    this.addPanelText(92, 200, '空格 捐 50 金币 · Esc 关闭', { fontSize: '7px', color: '#7a4a3a' });
+  }
+
+  private drawLantern(): void {
+    this.panelBox(100, 48, 280, 164);
+    this.addPanelText(112, 56, '夏至河灯 · 接住三音动机', { fontStyle: 'bold' });
+    const session = this.bridge.lantern;
+    if (!session) {
+      this.addPanelText(112, 84, '河灯还没点亮。', { fontSize: '8px' });
+      return;
+    }
+    this.addPanelText(112, 76, `目标音：${session.notes.join(' → ')}`, { fontSize: '8px' });
+    this.addPanelText(112, 90, `已接：${session.input.join(' → ') || '—'} · 剩余机会 ${session.attempts}`, {
+      fontSize: '8px',
+    });
+    const choices = lanternChoices(this.bridge);
+    choices.forEach((note, index) => {
+      const y = 114 + index * 16;
+      const active = uiState.cursor === index;
+      this.rowHighlight(106, y - 3, 268, active);
+      this.addPanelText(112, y, `${active ? '▶ ' : '  '}${note >= 0 ? '+' : ''}${note} 半音`, {
+        fontSize: '8px',
+      });
+    });
+    this.addPanelText(112, 196, '↑↓ 选音 · 空格 接上 · Esc 离开', { fontSize: '7px', color: '#7a4a3a' });
+  }
+
+  private drawFeast(): void {
+    this.panelBox(100, 52, 280, 156);
+    this.addPanelText(112, 60, '秋分丰收宴 · 按流言配席', { fontStyle: 'bold' });
+    this.addPanelText(112, 78, '忌口与不和的流言都在告示板上，排错就冷场。', {
+      fontSize: '8px',
+      wordWrap: { width: 256 },
+    });
+    const rows = ['按流言排好 12 人的座位并开席', '关闭'];
+    rows.forEach((label, index) => {
+      const y = 112 + index * 20;
+      const active = uiState.cursor === index;
+      this.rowHighlight(106, y - 3, 268, active);
+      this.addPanelText(112, y, `${active ? '▶ ' : '  '}${label}`, { fontSize: '8px' });
+    });
+    this.addPanelText(112, 190, '空格 确认 · Esc 关闭', { fontSize: '7px', color: '#7a4a3a' });
+  }
+
+  private drawVigil(): void {
+    this.panelBox(80, 30, 320, 200);
+    this.addPanelText(92, 38, '冬至守夜 · 选 3 个词回应', { fontStyle: 'bold' });
+    const entries = this.bridge.vigil ?? [];
+    entries.slice(0, 4).forEach((entry, index) => {
+      this.addPanelText(92, 54 + index * 12, `${npcName(entry.npcId)}：${entry.entry.text}`.slice(0, 38), {
+        fontSize: '7px',
+      });
+    });
+    VIGIL_WORDS.forEach((word, index) => {
+      const y = 108 + index * 13;
+      const active = uiState.cursor === index;
+      const picked = uiState.vigilPicked.includes(word) ? '● ' : '  ';
+      this.rowHighlight(86, y - 2, 308, active);
+      this.addPanelText(92, y, `${active ? '▶ ' : ' '}${picked}${word}`, { fontSize: '8px' });
+    });
+    this.addPanelText(240, 108, `已选 ${uiState.vigilPicked.length}/${VIGIL_PICK}`, { fontSize: '8px' });
+    this.addPanelText(92, 212, '↑↓ 选词 · 空格 确认 · Esc 关闭', { fontSize: '7px', color: '#7a4a3a' });
+  }
+
+  private drawRecord(): void {
+    this.panelBox(100, 48, 280, 164);
+    this.addPanelText(112, 56, '酒馆留声机', { fontStyle: 'bold' });
+    for (let i = 0; i < this.bridge.records().length + 1; i += 1) {
+      const y = 80 + i * 18;
+      const active = uiState.cursor === i;
+      this.rowHighlight(106, y - 3, 268, active);
+      this.addPanelText(112, y, `${active ? '▶ ' : '  '}${recordRowText(i, this.bridge)}`, {
+        fontSize: '8px',
+      });
+    }
+    const topics = this.bridge.recordTopics();
+    this.addPanelText(112, 178, `流言话题：${topics.join('、')}`, { fontSize: '7px' });
+    this.addPanelText(112, 194, '↑↓ 选择 · 空格 换唱片 · Esc 关闭', { fontSize: '7px', color: '#7a4a3a' });
   }
 
   private drawDialog(): void {
@@ -410,7 +614,10 @@ export class UIScene extends Phaser.Scene {
       '1 / 2            切换种子',
       'E                浇水 / 对话 / 交互',
       '                 （商店、告示板、床、出货箱）',
-      'Tab / I          背包',
+      'Tab              手绘地图（已见窗灯）',
+      'I                背包',
+      'C / B / G        制作 / 共建基金 / 留声机',
+      'F                河边钓鱼（甩竿 / 收杆）',
       'F2               存档槽',
       'F1               帮助',
       'Esc              关闭面板',
@@ -418,7 +625,8 @@ export class UIScene extends Phaser.Scene {
       '时间：一天 8 分钟，06:00–24:00',
       '天气：雨天自动浇水；季节末作物枯萎',
       '区域：站在路口按 E 切换（共 6 个区域）',
-      '节日：第 7 天春分集市，广场看板开始',
+      '节日：第 7/35/63/91 天，广场交互点开始',
+      '深夜：22:00 后 3 位居民上夜班（第 2 天起）',
       '睡觉：回到农舍门口按 E',
       '触控操作：v0 不支持',
     ];

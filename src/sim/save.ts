@@ -20,11 +20,11 @@ import type {
   NpcState,
   QuestStatus,
   Rumor,
-  SaveV1,
+  SaveV2,
   TileState,
 } from './state';
 
-export const SAVE_VERSION = 1 as const;
+export const SAVE_VERSION = 2 as const;
 export const MAX_SAVE_BYTES = 256 * 1024;
 
 const FACINGS: readonly Facing[] = ['up', 'down', 'left', 'right'];
@@ -61,7 +61,7 @@ export function canonicalJson(value: unknown): string {
   return `{${parts.join(',')}}`;
 }
 
-export function computeChecksum(state: SaveV1): string {
+export function computeChecksum(state: SaveV2): string {
   const { checksum: _checksum, ...body } = state;
   return fnv1a(canonicalJson(body));
 }
@@ -227,6 +227,35 @@ export function validateSave(raw: unknown): ValidationIssue[] {
       }
     });
   }
+  if (!isRecord(raw.lights)) {
+    push('lights', 'lights must be an object');
+  } else {
+    for (const [key, value] of Object.entries(raw.lights)) {
+      if (!isInteger(value) || value < 0 || value > 3) {
+        push(`lights.${key}`, 'window light state must be 0..3');
+      }
+    }
+  }
+  if (!isRecord(raw.fund)) {
+    push('fund', 'fund must be an object');
+  } else {
+    const fund = raw.fund;
+    if (!isRecord(fund.donations)) {
+      push('fund.donations', 'donations must be an object');
+    } else {
+      for (const [key, value] of Object.entries(fund.donations)) {
+        if (!isFiniteNumber(value) || value < 0) {
+          push(`fund.donations.${key}`, 'donation must be a non-negative number');
+        }
+      }
+    }
+    if (!Array.isArray(fund.built) || !fund.built.every((id) => typeof id === 'string')) {
+      push('fund.built', 'built must be a string array');
+    }
+  }
+  if (!Array.isArray(raw.records) || !raw.records.every((id) => typeof id === 'string')) {
+    push('records', 'records must be a string array');
+  }
   if (!isFiniteNumber(raw.savedAt)) {
     push('savedAt', 'savedAt must be a finite number');
   }
@@ -241,7 +270,7 @@ export type Migration = (raw: Record<string, unknown>) => Record<string, unknown
 
 export const MIGRATIONS: Record<number, Migration> = {};
 
-export function migrateChain(raw: unknown): SaveV1 {
+export function migrateChain(raw: unknown): SaveV2 {
   if (!isRecord(raw)) {
     throw new SaveError('save is not an object');
   }
@@ -266,15 +295,15 @@ export function migrateChain(raw: unknown): SaveV1 {
     }
     version = nextVersion;
   }
-  return data as unknown as SaveV1;
+  return data as unknown as SaveV2;
 }
 
-export function serializeSave(state: SaveV1): string {
-  const body: SaveV1 = { ...state, checksum: computeChecksum(state) };
+export function serializeSave(state: SaveV2): string {
+  const body: SaveV2 = { ...state, checksum: computeChecksum(state) };
   return JSON.stringify(body);
 }
 
-export function parseSave(text: string): SaveV1 {
+export function parseSave(text: string): SaveV2 {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -297,8 +326,8 @@ export function parseSave(text: string): SaveV1 {
   return migrated;
 }
 
-export function createNewSave(seed: number, savedAt: number): SaveV1 {
-  const state: SaveV1 = {
+export function createNewSave(seed: number, savedAt: number): SaveV2 {
+  const state: SaveV2 = {
     version: SAVE_VERSION,
     seed,
     day: STARTING_DAY,
@@ -316,6 +345,9 @@ export function createNewSave(seed: number, savedAt: number): SaveV1 {
     npcs: {} as Record<string, NpcState>,
     rumors: [] as Rumor[],
     quests: [],
+    lights: {},
+    fund: { donations: {}, built: [] },
+    records: [],
     savedAt,
     checksum: '',
   };

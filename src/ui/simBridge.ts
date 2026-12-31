@@ -21,6 +21,7 @@ import {
 } from '../sim/constants';
 import { isShipBoxOpen, isShopOpen, shipItem } from '../sim/economy';
 import {
+  FESTIVAL_FLAG_PREFIX,
   applyFestivalReward,
   deliverAt,
   festivalOfDay,
@@ -31,6 +32,7 @@ import {
   nextOrder,
   startMarket as startMarketSession,
   tickMarket,
+  type FestivalId,
   type MarketSession,
 } from '../sim/festival';
 import { seedPriceFor, sellPriceFor, shopDiscount } from '../sim/pricing';
@@ -77,6 +79,83 @@ import {
   type RumorBook,
   type RumorRecord,
 } from '../sim/rumor';
+import {
+  calendarFor,
+  calendarHeadline,
+  tastesForCrop,
+  type TraitNpcRef,
+  type YearCalendar,
+} from '../sim/traits';
+import {
+  GATHER_ITEMS,
+  RECIPES,
+  catchFish,
+  craft as craftRecipe,
+  fishingInZone,
+  gatherAt as gatherItemAt,
+  gatherItemName,
+  gatherSpots,
+  isGatherItem,
+  itemPrice,
+  reelFishing,
+  startFishing as startFishingSession,
+  tickFishing,
+  type FishingSession,
+  type GatherSpot,
+} from '../sim/gather';
+import {
+  listenNightSecret,
+  nightSecretAvailable,
+  nightShiftActive,
+  nightShiftFor,
+  nightShiftsAt,
+} from '../sim/night';
+import {
+  WINDOW_STATES,
+  markWindowSeen,
+  seenWindow,
+  seenWindows as seenWindowList,
+  windowStateFor,
+  type SeenWindow,
+  type WindowState,
+} from '../sim/lights';
+import {
+  applyBuildEffects,
+  canDonate,
+  communityScore as fundCommunityScore,
+  donate as fundDonate,
+  fundBuilt,
+  isBuilt,
+  ledgerOpen,
+  ledgerRows,
+  type LedgerRow,
+} from '../sim/fund';
+import {
+  answerVigil,
+  checkFeast,
+  feastPlan,
+  pressLantern,
+  solveFeast,
+  startLantern,
+  vigilEntries,
+  type FeastPlan,
+  type LanternSession,
+  type VigilEntry,
+  type VigilOutcome,
+} from '../sim/rituals';
+import {
+  RECORDS,
+  RECORD_IDS,
+  bgmLayer,
+  collectRecord,
+  currentRecord,
+  motifFrequencies,
+  motifNotes,
+  recordTopics,
+  switchRecord,
+  type RecordDef,
+  type RecordId,
+} from '../sim/gramophone';
 import { createNewSave } from '../sim/save';
 import { createScheduleRunner, type Position, type ScheduleRunner } from '../sim/schedule';
 import type {
@@ -486,7 +565,8 @@ export function buySeed(state: GameState, crop: CropId): ActionResult {
   if (!isShopOpen(state.minutes)) {
     return fail(`种子店 ${formatClock(SHOP.openMinutes)}–${formatClock(SHOP.closeMinutes)} 营业，现在打烊了`);
   }
-  const price = seedPriceFor(state, crop);
+  const keeper = npcs.find((npc) => npc.id === 'zhoutang') as TraitNpcRef | undefined;
+  const price = seedPriceFor(state, crop, keeper);
   if (state.gold < price) return fail('金币不够');
   const seed = seedItem(crop);
   if (!canAdd(state, seed, 1)) return fail('背包已满');
@@ -697,6 +777,11 @@ export class SimBridge {
   version = 0;
   slot: number;
   market: MarketSession | null = null;
+  fishing: FishingSession | null = null;
+  lantern: LanternSession | null = null;
+  feastPlan: FeastPlan | null = null;
+  feastSeating: Record<string, number> = {};
+  vigil: VigilEntry[] | null = null;
   private storage: StorageLike | null;
   private now: () => number;
   private memories: Record<string, MemoryBank> = {};
@@ -800,6 +885,11 @@ export class SimBridge {
   private replaceState(next: GameState): void {
     this.state = next;
     this.market = null;
+    this.fishing = null;
+    this.lantern = null;
+    this.feastPlan = null;
+    this.feastSeating = {};
+    this.vigil = null;
     this.runners = {};
     this.memories = {};
     this.giftCounts = {};
@@ -1192,11 +1282,8 @@ export class SimBridge {
       lastGiftDay: npc.lastGiftDay,
       giftCounts: this.giftCounts[npcId] ?? {},
     };
-    const result = socialGiveGift(social, item, this.state.day, {
-      loves: def.tastes.loves,
-      likes: def.tastes.likes,
-      dislikes: def.tastes.dislikes,
-    });
+    const tastes = tastesForCrop(this.state.seed, def as unknown as TraitNpcRef, def.tastes);
+    const result = socialGiveGift(social, item, this.state.day, tastes);
     if (!result.ok) return fail('今天已经送过礼了');
     inventoryRemove(this.state, item, 1);
     npc.hearts = result.hearts;
@@ -1292,6 +1379,360 @@ export class SimBridge {
       limit: 1,
     })[0];
     return hit?.event.text;
+  }
+
+
+  // ── M09 年历与性格翻转 ─────────────────────────────────
+
+  yearCalendar(): YearCalendar {
+    return calendarFor(this.state.seed, npcs as unknown as TraitNpcRef[]);
+  }
+
+  calendarLines(): string[] {
+    return calendarHeadline(this.yearCalendar(), (id) => cropName(id));
+  }
+
+  npcTraits(npcId: string): string[] {
+    return this.yearCalendar().activeTraits[npcId] ?? [];
+  }
+
+  npcTastes(npcId: string): { loves: string[]; likes: string[]; dislikes: string[] } | null {
+    const def = npcs.find((npc) => npc.id === npcId);
+    if (!def) return null;
+    return tastesForCrop(this.state.seed, def as unknown as TraitNpcRef, def.tastes);
+  }
+
+  npcMotif(npcId: string): number[] {
+    const def = npcs.find((npc) => npc.id === npcId);
+    if (!def) return [0, 4, 7];
+    return motifNotes(this.state.seed, def.motif);
+  }
+
+  npcMotifHz(npcId: string): number[] {
+    return this.npcMotif(npcId).map((note) => motifFrequencies(this.state.seed, [note])[0]);
+  }
+
+  traitFlavor(npcId: string): string {
+    const traits = this.npcTraits(npcId);
+    if (traits.length === 0) return '';
+    return `（${npcName(npcId)}：${traits.join('、')}）`;
+  }
+
+  // ── 采集 / 钓鱼 / 制作 ─────────────────────────────────
+
+  gatherSpotsHere(): GatherSpot[] {
+    return gatherSpots(this.state.seed, this.state.day, this.region());
+  }
+
+  gatherAt(x: number, y: number): ActionResult {
+    const item = gatherItemAt(this.state, this.region(), x, y);
+    if (!item) return fail('这里没有可采的东西');
+    this.touch();
+    this.save();
+    return ok(`采到了${gatherItemName(item)}`);
+  }
+
+  startFishing(): ActionResult {
+    if (this.region() !== 'river') return fail('要到河边才能钓鱼');
+    if (this.fishing?.active) return fail('鱼竿已经甩出去了');
+    if (this.state.energy < ENERGY_COST.fish) return fail('体力不够钓鱼');
+    spendEnergy(this.state, ENERGY_COST.fish);
+    this.fishing = startFishingSession(this.state.seed, this.state.day, this.state.minutes);
+    this.touch();
+    return ok('甩竿了，光标落在绿区时收杆');
+  }
+
+  fishingTick(realMs: number): void {
+    if (!this.fishing?.active) return;
+    tickFishing(this.fishing, realMs / 1000);
+    this.touch();
+  }
+
+  fishingInZone(): boolean {
+    return this.fishing ? fishingInZone(this.fishing) : false;
+  }
+
+  fishingReel(): ActionResult {
+    if (!this.fishing?.active) return fail('还没甩竿');
+    const item = reelFishing(this.fishing, this.state.seed, this.state.day);
+    if (!item) {
+      this.touch();
+      return fail('鱼跑了');
+    }
+    const result = catchFish(this.state, item);
+    this.touch();
+    this.save();
+    return { ok: result.ok, message: result.message };
+  }
+
+  recipes(): readonly typeof RECIPES[number][] {
+    return RECIPES;
+  }
+
+  craft(recipeId: string): ActionResult {
+    const result = craftRecipe(this.state, recipeId);
+    if (result.ok) {
+      this.touch();
+      this.save();
+    }
+    return result;
+  }
+
+  itemLabel(item: string): string {
+    if (isSeedItem(item)) return `${cropName(item.slice(0, -5) as CropId)}种子`;
+    if (isCropItem(item)) return cropName(item);
+    if (isGatherItem(item)) return gatherItemName(item);
+    if (item === 'herb_salve') return '草药膏';
+    if (item === 'moon_tea') return '月光茶';
+    if (item === 'berry_jam') return '果酱';
+    return item;
+  }
+
+  itemValue(item: string): number | null {
+    return itemPrice(item);
+  }
+
+  // ── M04 深夜班次 ───────────────────────────────────────
+
+  nightActive(): boolean {
+    return nightShiftActive(this.state.day, this.state.minutes);
+  }
+
+  nightWorkers(): string[] {
+    return nightShiftsAt(this.state.day, this.state.minutes).map((shift) => shift.npcId);
+  }
+
+  isNightWorker(npcId: string): boolean {
+    return nightShiftFor(npcId) !== undefined;
+  }
+
+  nightSecret(npcId: string): ActionResult {
+    if (!nightSecretAvailable(this.state, npcId)) return fail('这个点他不说夜里的秘密');
+    const secret = listenNightSecret(this.state, npcId);
+    if (!secret) return fail('今晚已经听过这条夜话了');
+    this.touch();
+    this.save();
+    return ok(secret.text);
+  }
+
+  // ── M06 窗灯 ───────────────────────────────────────────
+
+  windowState(npcId: string): WindowState {
+    return windowStateFor(this.state, npcId);
+  }
+
+  seeWindow(npcId: string): WindowState {
+    const state = markWindowSeen(this.state, npcId);
+    this.touch();
+    return state;
+  }
+
+  seenWindow(npcId: string): WindowState | null {
+    return seenWindow(this.state, npcId);
+  }
+
+  seenWindows(): SeenWindow[] {
+    return seenWindowList(this.state);
+  }
+
+  windowStates(): { npcId: string; state: WindowState }[] {
+    return npcs.map((npc) => ({ npcId: npc.id, state: this.windowState(npc.id) }));
+  }
+
+  windowLabel(code: WindowState): string {
+    return WINDOW_STATES[code]?.name ?? '暗';
+  }
+
+  // ── M07 共建基金 ───────────────────────────────────────
+
+  ledgerOpen(): boolean {
+    return ledgerOpen(this.state);
+  }
+
+  ledger(): LedgerRow[] {
+    return ledgerRows(this.state);
+  }
+
+  donate(id: string, amount: number): ActionResult {
+    const result = fundDonate(this.state, id, amount);
+    if (result.ok) {
+      this.touch();
+      this.save();
+    }
+    return { ok: result.ok, message: result.message };
+  }
+
+  canDonate(id: string): boolean {
+    return canDonate(this.state, id);
+  }
+
+  fundBuilt(): string[] {
+    return fundBuilt(this.state);
+  }
+
+  isBuilt(id: string): boolean {
+    return isBuilt(this.state, id);
+  }
+
+  communityScore(): number {
+    return fundCommunityScore(this.state);
+  }
+
+  // ── M08 四季仪式 ───────────────────────────────────────
+
+  festivalKind(): FestivalId | null {
+    return festivalOfDay(this.state.day);
+  }
+
+  startLantern(npcId: string): ActionResult {
+    if (this.festivalKind() !== 'summer_lantern') return fail('今天是夏至河灯才放灯');
+    if (this.festivalDoneToday()) return fail('河灯已经放完了');
+    const npc = this.ensureNpc(npcId);
+    this.lantern = startLantern(npcId, this.npcMotif(npcId), npc.hearts);
+    this.touch();
+    return ok(`听清了${npcName(npcId)}的三音动机，跟着按下对应的键`);
+  }
+
+  lanternPress(semitone: number): ActionResult {
+    if (!this.lantern) return fail('没有在放河灯');
+    const result = pressLantern(this.lantern, semitone);
+    this.touch();
+    if (result === 'ok') return ok('接上了');
+    if (result === 'wrong') return fail(`接错了，还剩 ${this.lantern.attempts} 次`);
+    if (result === 'failed') return this.settleRitual('summer_lantern', 0);
+    return this.settleRitual('summer_lantern', 1);
+  }
+
+  startFeast(): ActionResult {
+    if (this.festivalKind() !== 'autumn_feast') return fail('今天是秋分才摆丰收宴');
+    if (this.festivalDoneToday()) return fail('宴席已经散了');
+    const guests = npcs.map((npc) => ({ id: npc.id, dislikes: npc.tastes.dislikes }));
+    this.feastPlan = feastPlan(this.state.seed, this.state.day, guests, this.rumors());
+    this.feastSeating = {};
+    this.touch();
+    return ok('按流言给 12 个人排座');
+  }
+
+  seatGuest(npcId: string, seat: number): ActionResult {
+    if (!this.feastPlan) return fail('宴席还没开始');
+    if (seat < 0 || seat >= 12) return fail('没有这个座位');
+    const taken = Object.entries(this.feastSeating).find(([id, s]) => s === seat && id !== npcId);
+    if (taken) return fail('这个座位有人了');
+    this.feastSeating[npcId] = seat;
+    this.touch();
+    return ok(`${npcName(npcId)} 坐到了 ${seat + 1} 号位`);
+  }
+
+  feastCheck() {
+    if (!this.feastPlan) return { ok: false, cold: [], reasons: ['宴席还没开始'] };
+    return checkFeast(this.feastPlan, this.feastSeating);
+  }
+
+  autoSeatFeast(): ActionResult {
+    if (!this.feastPlan) return fail('宴席还没开始');
+    this.feastSeating = solveFeast(this.feastPlan);
+    this.touch();
+    const check = this.feastCheck();
+    return ok(check.ok ? '按流言排好了座位，没人冷场' : '排不出让所有人都满意的座位');
+  }
+
+  settleFeast(): ActionResult {
+    if (!this.feastPlan) return fail('宴席还没开始');
+    const check = this.feastCheck();
+    const good = check.ok;
+    return this.settleRitual('autumn_feast', good ? 1 : 0);
+  }
+
+  startVigil(): ActionResult {
+    if (this.festivalKind() !== 'winter_vigil') return fail('今天是冬至才守夜');
+    if (this.festivalDoneToday()) return fail('今夜已经守过了');
+    this.vigil = vigilEntries(
+      this.state,
+      npcs.map((npc) => npc.id),
+    );
+    this.touch();
+    return ok('每位居民念出自己的编年史，你来回应三个词');
+  }
+
+  vigilWords(): string[] {
+    return this.vigil ? this.vigil.map((entry) => entry.entry.anchor) : [];
+  }
+
+  answerVigil(words: string[]): VigilOutcome {
+    if (this.festivalKind() !== 'winter_vigil') {
+      return { ok: false, words: [], matched: [], message: '今天不是冬至守夜' };
+    }
+    if (this.festivalDoneToday()) {
+      return { ok: false, words: [], matched: [], message: '今夜已经守过了' };
+    }
+    const outcome = answerVigil(this.state, words);
+    if (outcome.ok) this.settleRitual('winter_vigil', 1);
+    this.touch();
+    this.save();
+    return outcome;
+  }
+
+  private settleRitual(kind: FestivalId, quality: number): ActionResult {
+    const gold = kind === 'summer_lantern' ? quality * 60 : kind === 'autumn_feast' ? quality * 80 + 20 : 60;
+    this.state.gold += gold;
+    this.state.flags[`${FESTIVAL_FLAG_PREFIX}${this.state.day}`] = 1;
+    let hearts = 0;
+    if (quality > 0) {
+      for (const def of npcs) {
+        const npc = this.ensureNpc(def.id);
+        const before = npc.hearts;
+        npc.hearts = Math.min(MAX_HEART, npc.hearts + 1);
+        if (npc.hearts !== before) hearts += 1;
+      }
+    }
+    this.lantern = null;
+    this.feastPlan = null;
+    this.feastSeating = {};
+    this.vigil = null;
+    this.touch();
+    this.save();
+    const name = kind === 'summer_lantern' ? '夏至河灯' : kind === 'autumn_feast' ? '秋分丰收宴' : '冬至守夜';
+    return ok(`${name}结束：+${gold} 金币，${hearts} 位居民好感 +1`);
+  }
+
+  // ── M14 留声机 ─────────────────────────────────────────
+
+  records(): RecordDef[] {
+    return RECORD_IDS.map((id) => RECORDS[id]);
+  }
+
+  collectedRecords(): string[] {
+    return this.state.records.slice();
+  }
+
+  collectRecord(id: string): boolean {
+    const added = collectRecord(this.state, id);
+    if (added) {
+      this.touch();
+      this.save();
+    }
+    return added;
+  }
+
+  currentRecord(): RecordDef {
+    return currentRecord(this.state);
+  }
+
+  switchRecord(id: RecordId): ActionResult {
+    const result = switchRecord(this.state, id);
+    if (result.ok) {
+      this.touch();
+      this.save();
+    }
+    return result;
+  }
+
+  recordTopics(): string[] {
+    return recordTopics(this.state);
+  }
+
+  bgm(): { layer: string; bpm: number; night: boolean } {
+    return bgmLayer(this.state);
   }
 
   // ── 引导与存档 ─────────────────────────────────────────

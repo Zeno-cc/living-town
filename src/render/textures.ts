@@ -23,6 +23,10 @@ const NPC_SHIRTS: Record<string, number> = {
   linyan: hex(PALETTE.seasonWinter),
   shisan: hex(PALETTE.earth[3]),
   xiaoman: hex(PALETTE.seasonSummer),
+  baizhi: hex('#4f8f4a'),
+  axun: hex('#8fbf5f'),
+  wenyuan: hex('#24557a'),
+  age: hex('#b08050'),
 };
 
 function makeTexture(

@@ -14,9 +14,9 @@ import {
   validateSave,
   type ValidationIssue,
 } from '../../src/sim/save';
-import type { SaveV1 } from '../../src/sim/state';
+import type { SaveV2 } from '../../src/sim/state';
 
-function validSave(): SaveV1 {
+function validSave(): SaveV2 {
   return createNewSave(12345, 1700000000000);
 }
 
@@ -65,7 +65,7 @@ describe('canonicalJson', () => {
 describe('createNewSave', () => {
   it('creates a day-1 save with a valid checksum', () => {
     const save = validSave();
-    expect(save.version).toBe(1);
+    expect(save.version).toBe(2);
     expect(save.day).toBe(1);
     expect(save.minutes).toBe(360);
     expect(save.energy).toBe(100);
@@ -146,7 +146,7 @@ describe('validateSave', () => {
 
   it('reports top-level field failures', () => {
     const save = clone(validSave()) as Record<string, unknown>;
-    save.version = 2;
+    save.version = 1;
     save.seed = -1;
     save.day = 0;
     save.minutes = 100;
@@ -250,7 +250,7 @@ describe('migrateChain', () => {
   });
 
   it('rejects saves from future versions', () => {
-    expect(() => migrateChain({ version: 2 })).toThrow(/newer than supported/);
+    expect(() => migrateChain({ version: 3 })).toThrow(/newer than supported/);
   });
 
   it('throws when no migration exists for an old version', () => {
@@ -259,9 +259,18 @@ describe('migrateChain', () => {
 
   it('runs registered migrations in order', () => {
     MIGRATIONS[0] = (raw) => ({ ...raw, version: 1, day: 1, migratedFrom0: true });
+    MIGRATIONS[1] = (raw) => ({ ...raw, version: 2, migratedFrom1: true });
     const result = migrateChain({ version: 0, seed: 5 }) as unknown as Record<string, unknown>;
-    expect(result.version).toBe(1);
+    expect(result.version).toBe(2);
     expect(result.migratedFrom0).toBe(true);
+    expect(result.migratedFrom1).toBe(true);
+  });
+
+  it('adds v2 default fields when migrating a v1 save', () => {
+    MIGRATIONS[1] = (raw) => ({ ...raw, version: 2, lights: {}, fund: { donations: {}, built: [] }, records: [] });
+    const result = migrateChain({ version: 1, seed: 5 }) as unknown as Record<string, unknown>;
+    expect(result.version).toBe(2);
+    expect(result.lights).toEqual({});
   });
 
   it('rejects migrations that do not advance the version', () => {

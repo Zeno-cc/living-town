@@ -89,9 +89,17 @@ test('backpack and help panels toggle with keyboard', async ({ page }) => {
 
   await hold(page, 'Tab', 80);
   await page.waitForTimeout(80);
+  expect(await attr(page, 'panel')).toBe('map');
+
+  await hold(page, 'Escape', 80);
+  await page.waitForTimeout(80);
+  expect(await attr(page, 'panel')).toBe('none');
+
+  await hold(page, 'I', 80);
+  await page.waitForTimeout(80);
   expect(await attr(page, 'panel')).toBe('backpack');
 
-  await hold(page, 'Tab', 80);
+  await hold(page, 'I', 80);
   await page.waitForTimeout(80);
   expect(await attr(page, 'panel')).toBe('none');
 

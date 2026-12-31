@@ -8,6 +8,7 @@ import {
   seedPriceFor,
   sellPriceFor,
   shopDiscount,
+  yearPriceBias,
 } from '../../src/sim/pricing';
 import { createNewSave } from '../../src/sim/save';
 
@@ -36,9 +37,13 @@ describe('sellPriceFor', () => {
   it('fluctuates the crop sell price but rejects non-crops', () => {
     const state = createNewSave(42, 1);
     const price = sellPriceFor(state, 'parsnip') as number;
-    expect(price).toBe(Math.round(CROPS.parsnip.price * priceModifier(42, 1, 'parsnip')));
-    expect(price).toBeGreaterThanOrEqual(16);
-    expect(price).toBeLessThanOrEqual(24);
+    expect(price).toBe(
+      Math.round(CROPS.parsnip.price * priceModifier(42, 1, 'parsnip') * yearPriceBias(42, 'parsnip')),
+    );
+    expect(yearPriceBias(42, 'parsnip')).toBeGreaterThanOrEqual(0.8);
+    expect(yearPriceBias(42, 'parsnip')).toBeLessThanOrEqual(1.2);
+    expect(price).toBeGreaterThanOrEqual(13);
+    expect(price).toBeLessThanOrEqual(29);
     expect(sellPriceFor(state, 'parsnip_seed')).toBeNull();
     expect(sellPriceFor(state, 'uranium')).toBeNull();
     expect(isCropId('parsnip')).toBe(true);

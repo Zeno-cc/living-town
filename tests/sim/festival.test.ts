@@ -29,7 +29,11 @@ describe('festival calendar', () => {
     expect(festivalOfDay(7 + 112)).toBe('spring_market');
     expect(isFestivalDay(7)).toBe(true);
     expect(isFestivalDay(1)).toBe(false);
-    expect(isFestivalDay(35)).toBe(false);
+    expect(isFestivalDay(35)).toBe(true);
+    expect(festivalOfDay(35)).toBe('summer_lantern');
+    expect(festivalOfDay(63)).toBe('autumn_feast');
+    expect(festivalOfDay(91)).toBe('winter_vigil');
+    expect(isFestivalDay(36)).toBe(false);
     expect(festivalOfDay(8)).toBeNull();
     expect(festivalOfDay(28)).toBeNull();
   });

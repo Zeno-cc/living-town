@@ -1,0 +1,46 @@
+{
+  "version": 2,
+  "seed": 2024,
+  "day": 3,
+  "minutes": 870,
+  "gold": 320,
+  "energy": 64,
+  "player": {
+    "x": 64,
+    "y": 64,
+    "facing": "down"
+  },
+  "tiles": {
+    "100": {
+      "tilled": true,
+      "watered": false,
+      "crop": {
+        "crop": "parsnip",
+        "stage": 1,
+        "daysGrown": 1
+      }
+    }
+  },
+  "inventory": [
+    {
+      "item": "parsnip_seed",
+      "count": 4
+    },
+    {
+      "item": "parsnip",
+      "count": 2
+    }
+  ],
+  "flags": {},
+  "npcs": {},
+  "rumors": [],
+  "quests": [],
+  "savedAt": 1700000000000,
+  "checksum": "0636b291",
+  "lights": {},
+  "fund": {
+    "donations": {},
+    "built": []
+  },
+  "records": []
+}

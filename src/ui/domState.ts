@@ -80,5 +80,19 @@ export function syncDom(bridge: SimBridge, ui: UiState, extra: DomExtra): void {
     dataset[`npc${cap}Region`] = pos.region;
   }
   dataset.sellParsnip = String(sellPriceFor(s, 'parsnip') ?? 0);
+  dataset.calendar = bridge.calendarLines().join('|');
+  dataset.lights = bridge.seenWindows().map((w) => `${w.npcId}:${w.state}`).join(',');
+  dataset.windows = bridge
+    .windowStates()
+    .map((w) => `${w.npcId}:${w.state}`)
+    .join(',');
+  dataset.night = bridge.nightActive() ? 'true' : 'false';
+  dataset.ledger = bridge.ledgerOpen() ? 'open' : 'closed';
+  dataset.fishing = bridge.fishing?.active ? 'true' : 'false';
+  dataset.record = bridge.currentRecord().id;
+  dataset.records = bridge.collectedRecords().join(',');
+  dataset.fundBuilt = bridge.fundBuilt().join(',');
+  dataset.festivalKind = bridge.festivalKind() ?? 'none';
+  dataset.lantern = bridge.lantern ? 'true' : 'false';
   dataset.ready = 'true';
 }

@@ -1,6 +1,10 @@
 // 面板（背包 / 对话 / 告示板 / 商店 / 帮助）的键盘逻辑。纯函数式操作 uiState 与 SimBridge。
 
 import { CROPS } from '../sim/constants';
+import { RECIPES } from '../sim/gather';
+import { VIGIL_PICK, VIGIL_WORDS } from '../sim/rituals';
+import { RECORD_IDS } from '../sim/gramophone';
+import { WINDOW_STATES } from '../sim/lights';
 import { DIALOG_OPTION_COUNT, DIALOG_OPTIONS, optionResponse } from '../ui/dialogueData';
 import { itemName, SHOP_SEEDS, type SimBridge } from '../ui/simBridge';
 import { bumpUi, closePanel, showToast, uiState } from '../ui/uiState';
@@ -30,9 +34,127 @@ export function panelRowCount(panel: string, bridge?: SimBridge): number {
       return BOARD_ROW_COUNT;
     case 'slots':
       return SLOT_ROW_COUNT;
+    case 'craft':
+      return RECIPES.length + 1;
+    case 'fund':
+      return 4;
+    case 'lantern':
+      return bridge?.lantern ? lanternChoices(bridge).length : 1;
+    case 'feast':
+      return 2;
+    case 'vigil':
+      return VIGIL_WORDS.length;
+    case 'record':
+      return RECORD_IDS.length + 1;
     default:
       return 1;
   }
+}
+
+/** 夏至河灯：候选音 = 动机里出现过的半音，升序排列。 */
+export function lanternChoices(bridge: SimBridge): number[] {
+  const notes = bridge.lantern?.notes ?? [];
+  return Array.from(new Set(notes)).sort((a, b) => a - b);
+}
+
+export function mapRowText(map: ReturnType<SimBridge['seenWindows']>): string[] {
+  if (map.length === 0) return ['今天还没看到谁家的窗灯'];
+  return map.map((w) => `${w.npcId} · 窗灯：${WINDOW_STATES[w.state]?.name ?? '暗'}（${w.status}）`);
+}
+
+export function craftRowText(index: number, bridge: SimBridge): string {
+  const recipe = RECIPES[index];
+  if (!recipe) return '关闭';
+  const need = recipe.inputs
+    .map((input) => `${bridge.itemLabel(input.item)}×${input.count}`)
+    .join(' + ');
+  return `${recipe.name} = ${need}`;
+}
+
+export function fundRowText(index: number, bridge: SimBridge): string {
+  const rows = bridge.ledger();
+  const row = rows[index];
+  if (!row) return '关闭';
+  if (row.built) return `${row.name} · 已建成`;
+  return `${row.name} ${row.donated}/${row.cost} · ${row.summary}`;
+}
+
+export function recordRowText(index: number, bridge: SimBridge): string {
+  const id = RECORD_IDS[index];
+  if (!id) return '关闭';
+  const collected = bridge.collectedRecords().includes(id);
+  const current = bridge.currentRecord().id === id;
+  return `${bridge.records()[index].name} · ${collected ? '已收藏' : '未收藏'}${current ? ' · 正在放' : ''}`;
+}
+
+function confirmCraft(bridge: SimBridge, now: number): void {
+  if (uiState.cursor >= RECIPES.length) {
+    closePanel();
+    return;
+  }
+  const result = bridge.craft(RECIPES[uiState.cursor].id);
+  showToast(result.message, now);
+}
+
+function confirmFund(bridge: SimBridge, now: number): void {
+  const row = bridge.ledger()[uiState.cursor];
+  if (!row) {
+    closePanel();
+    return;
+  }
+  const result = bridge.donate(row.id, 50);
+  showToast(result.message, now);
+}
+
+function confirmLantern(bridge: SimBridge, now: number): void {
+  if (!bridge.lantern) {
+    closePanel();
+    return;
+  }
+  const choices = lanternChoices(bridge);
+  const semitone = choices[uiState.cursor] ?? 0;
+  const result = bridge.lanternPress(semitone);
+  showToast(result.message, now);
+  if (!bridge.lantern) {
+    closePanel();
+  }
+}
+
+function confirmFeast(bridge: SimBridge, now: number): void {
+  if (uiState.cursor === 1) {
+    closePanel();
+    return;
+  }
+  const seated = bridge.autoSeatFeast();
+  showToast(seated.message, now);
+  if (seated.ok) {
+    const result = bridge.settleFeast();
+    showToast(result.message, now);
+    closePanel();
+  }
+}
+
+function confirmVigil(bridge: SimBridge, now: number): void {
+  const word = VIGIL_WORDS[uiState.cursor];
+  if (!word) return;
+  if (!uiState.vigilPicked.includes(word) && uiState.vigilPicked.length < VIGIL_PICK) {
+    uiState.vigilPicked.push(word);
+  }
+  bumpUi();
+  if (uiState.vigilPicked.length < VIGIL_PICK) return;
+  const outcome = bridge.answerVigil(uiState.vigilPicked.slice());
+  showToast(outcome.message, now);
+  if (outcome.ok) closePanel();
+}
+
+function confirmRecord(bridge: SimBridge, now: number): void {
+  const id = RECORD_IDS[uiState.cursor];
+  if (!id) {
+    closePanel();
+    return;
+  }
+  const result = bridge.switchRecord(id);
+  showToast(result.message, now);
 }
 
 function moveCursor(delta: number, bridge?: SimBridge): void {
@@ -203,6 +325,39 @@ export function handlePanelKey(
       if (action === 'up') moveCursor(-1, bridge);
       else if (action === 'down') moveCursor(1, bridge);
       else if (action === 'confirm') confirmSlots(bridge, now);
+      break;
+    case 'map':
+      if (action === 'confirm') closePanel();
+      break;
+    case 'craft':
+      if (action === 'up') moveCursor(-1, bridge);
+      else if (action === 'down') moveCursor(1, bridge);
+      else if (action === 'confirm') confirmCraft(bridge, now);
+      break;
+    case 'fund':
+      if (action === 'up') moveCursor(-1, bridge);
+      else if (action === 'down') moveCursor(1, bridge);
+      else if (action === 'confirm') confirmFund(bridge, now);
+      break;
+    case 'lantern':
+      if (action === 'up') moveCursor(-1, bridge);
+      else if (action === 'down') moveCursor(1, bridge);
+      else if (action === 'confirm') confirmLantern(bridge, now);
+      break;
+    case 'feast':
+      if (action === 'up') moveCursor(-1, bridge);
+      else if (action === 'down') moveCursor(1, bridge);
+      else if (action === 'confirm') confirmFeast(bridge, now);
+      break;
+    case 'vigil':
+      if (action === 'up') moveCursor(-1, bridge);
+      else if (action === 'down') moveCursor(1, bridge);
+      else if (action === 'confirm') confirmVigil(bridge, now);
+      break;
+    case 'record':
+      if (action === 'up') moveCursor(-1, bridge);
+      else if (action === 'down') moveCursor(1, bridge);
+      else if (action === 'confirm') confirmRecord(bridge, now);
       break;
     case 'backpack':
     case 'help':

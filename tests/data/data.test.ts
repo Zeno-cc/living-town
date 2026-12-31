@@ -31,6 +31,7 @@ import {
   seasonOfDay,
 } from '../../src/sim/constants';
 import { validateScheduleNodes } from '../../src/sim/schedule';
+import { GATHER_ITEMS } from '../../src/sim/gather';
 
 describe('crops.json', () => {
   it('has one entry per CropId and matches the constants table', () => {
@@ -75,8 +76,8 @@ describe('crops.json', () => {
 });
 
 describe('npcs.json', () => {
-  it('ships the eight v1 residents with personality, tastes and a motif', () => {
-    expect(npcs).toHaveLength(8);
+  it('ships the twelve residents with personality, tastes and a motif', () => {
+    expect(npcs).toHaveLength(12);
     expect(npcs.map((npc) => npc.name)).toEqual([
       '阿岚',
       '苏禾',
@@ -86,6 +87,10 @@ describe('npcs.json', () => {
       '林砚',
       '石三',
       '小满',
+      '白芷',
+      '阿迅',
+      '闻远',
+      '阿歌',
     ]);
     for (const npc of npcs) {
       expect(npc.personality.traits).toHaveLength(3);
@@ -101,7 +106,7 @@ describe('npcs.json', () => {
   it('only mentions real crops in taste lists', () => {
     for (const npc of npcs) {
       for (const item of [...npc.tastes.loves, ...npc.tastes.likes, ...npc.tastes.dislikes]) {
-        expect(CROP_IDS).toContain(item);
+        expect([...CROP_IDS, ...Object.keys(GATHER_ITEMS)]).toContain(item);
       }
     }
   });
