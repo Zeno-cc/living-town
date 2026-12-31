@@ -122,7 +122,8 @@ function advanceMain(
   }
 
   const matched =
-    triggerMatches(def.endingTrigger, endingEvent) ||
+    triggerMatches(def.endingTrigger, event) ||
+    (def.festival !== undefined && event.type === 'festival' && event.festival === def.festival) ||
     (event.type === 'story_resolve' && event.storyId === def.id);
   if (!matched) return progress;
 
@@ -284,3 +285,4 @@ export function storySummary(state: GameState): string {
 }
 
 export type { MainStoryDef, ShortStoryDef };
+export { STORY_BEATS_PER_MAIN, STORY_BEATS_PER_SHORT };

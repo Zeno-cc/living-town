@@ -108,5 +108,16 @@ export function syncDom(bridge: SimBridge, ui: UiState, extra: DomExtra): void {
   dataset.porch = bridge.porchWaiting() ? 'waiting' : bridge.state.porch.choice ?? 'none';
   dataset.porchSlip = bridge.porchSlip() ? 'yes' : 'no';
   dataset.letters = String(bridge.pendingLetters().length);
+  dataset.story = bridge.storySummary();
+  dataset.storyDone = String(bridge.storyRows().filter((row) => row.kind === 'main' && row.done).length);
+  dataset.storyRows = bridge
+    .storyRows()
+    .map((row) => `${row.id}:${row.progress}${row.done ? 'ok' : ''}`)
+    .join(',');
+  dataset.commitments = String(bridge.pendingCommitments().length);
+  dataset.defenseLog = String(s.defense.log.length);
+  dataset.llmConfigured = bridge.llmConfigured() ? 'true' : 'false';
+  dataset.llmUsed = String(bridge.llmUsed());
+  dataset.llmRemaining = String(bridge.llmRemaining());
   dataset.ready = 'true';
 }

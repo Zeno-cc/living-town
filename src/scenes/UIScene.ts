@@ -380,6 +380,9 @@ export class UIScene extends Phaser.Scene {
       case 'porch':
         this.drawPorch();
         break;
+      case 'story':
+        this.drawStory();
+        break;
       default:
         break;
     }
@@ -606,22 +609,54 @@ export class UIScene extends Phaser.Scene {
   private drawDialog(): void {
     const dialog = uiState.dialog;
     if (!dialog) return;
-    this.panelBox(10, 146, 460, 116);
-    this.addPanelText(22, 152, `${npcName(dialog.npcId)}  ·  ${npcTitle(dialog.npcId)}`, { fontStyle: 'bold' });
-    this.addPanelText(22, 165, dialog.line, { wordWrap: { width: 438 } });
-    const startY = 196;
+    this.panelBox(8, 102, 464, 162);
+    this.addPanelText(20, 108, `${npcName(dialog.npcId)}  ·  ${npcTitle(dialog.npcId)}`, { fontStyle: 'bold' });
+    const modeLabel = this.bridge.llmConfigured()
+      ? `自由输入 剩余 ${this.bridge.llmRemaining()}/${this.bridge.llmLimit()}`
+      : '模板模式（未配置 LLM）';
+    this.addPanelText(462, 108, modeLabel, { fontSize: '7px', color: '#7a4a3a' }).setOrigin(1, 0);
+    this.addPanelText(20, 122, dialog.line, { fontSize: '8px', wordWrap: { width: 440 } });
     const options = dialogOptions(this.bridge, dialog.npcId);
+    const cols = options.length > 7 ? 2 : 1;
+    const perCol = Math.ceil(options.length / cols);
+    const startY = 166;
+    const colW = cols === 2 ? 226 : 444;
     for (let i = 0; i < options.length; i += 1) {
-      const y = startY + i * 14;
+      const col = Math.floor(i / perCol);
+      const row = i % perCol;
+      const x = 18 + col * 228;
+      const y = startY + row * 13;
       const active = uiState.cursor === i;
-      this.rowHighlight(16, y - 2, 448, active);
+      this.rowHighlight(x - 2, y - 2, colW, active);
       let label: string = options[i];
       if (i === options.length - 1 && uiState.inputMode) {
-        label = `自由输入：${uiState.inputText}_`;
+        const prefix = uiState.inputPurpose === 'defense' ? '辩解' : '自由输入';
+        label = `${prefix}：${uiState.inputText}_`;
       }
-      this.addPanelText(22, y, `${active ? '▶ ' : '  '}${label}`, { fontSize: '8px' });
+      this.addPanelText(x + 4, y, `${active ? '▶ ' : '  '}${label}`.slice(0, cols === 2 ? 30 : 70), {
+        fontSize: '7px',
+      });
     }
-    this.addPanelText(400, 252, '↑↓ 选择 · 空格 确认', { fontSize: '7px', color: '#7a4a3a' });
+    this.addPanelText(462, 250, '↑↓ 选择 · 空格 确认', { fontSize: '7px', color: '#7a4a3a' }).setOrigin(1, 0);
+  }
+
+  private drawStory(): void {
+    this.panelBox(40, 16, 400, 238);
+    this.addPanelText(52, 24, '镇史 · 主线与短链', { fontStyle: 'bold' });
+    const rows = this.bridge.storyRows();
+    rows.forEach((row, index) => {
+      const y = 42 + index * 15;
+      const mark = row.done ? '✓' : '·';
+      const kind = row.kind === 'main' ? '主线' : '短链';
+      const title = row.kind === 'main' ? row.title : row.title.replace('短链·', '');
+      const hint = row.done ? row.ending || '已经说完了。' : row.hint;
+      this.addPanelText(52, y, `${mark} ${kind} ${title} ${row.progress}`, { fontSize: '7px' });
+      this.addPanelText(228, y, hint.slice(0, 44), { fontSize: '7px', color: '#7a4a3a' });
+    });
+    this.addPanelText(52, 226, '问问镇上的人、夜班、口供板、错投的信都会推进 · J 关闭', {
+      fontSize: '7px',
+      color: '#7a4a3a',
+    });
   }
 
   private drawBackpack(): void {
@@ -728,7 +763,7 @@ export class UIScene extends Phaser.Scene {
       'I                背包',
       'C / B / G        制作 / 共建基金 / 留声机',
       'F                河边钓鱼（甩竿 / 收杆）',
-      'V / N            口供板 / 每日镇报',
+      'V / N / J        口供板 / 每日镇报 / 镇史',
       'F2               存档槽',
       'F1               帮助',
       'Esc              关闭面板',

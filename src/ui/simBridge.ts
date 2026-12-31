@@ -3,8 +3,50 @@
 // 存档走 src/save/storage.ts（内部 parseSave / serializeSave）。
 
 import { templateReply, type TemplateInput, type TemplateReply } from '../ai/template';
+import { buildCompactState } from '../ai/compactState';
+import {
+  createLlmClient,
+  sanitizeInput,
+  type ChatCallResult,
+  type ClientChatRequest,
+  type ClientReply,
+  type LlmClientLike,
+} from '../ai/apiClient';
+import {
+  COMMITMENT_BREAK_HEARTS,
+  COMMITMENT_FULFILL_HEARTS,
+  addCommitment,
+  commitmentBreakRumor,
+  commitmentForNpc,
+  createCommitment,
+  dueCommitmentLine,
+  fulfillCommitment,
+  settleOverdueCommitments,
+  templateCommitments,
+  validPromise,
+  type PromiseInput,
+} from '../sim/commitments';
+import {
+  classifyDefenseText,
+  findDefensibleRumor,
+  resolveDefense,
+  DEFENSE_LABELS,
+  rumorHeldBy,
+} from '../sim/defense';
+import {
+  advanceStory,
+  resolveStory as simResolveStory,
+  storyOfferFor,
+  storyRows as simStoryRows,
+  storySummary,
+  type StoryEvent,
+  type StoryOffer as StoryOfferInfo,
+  type StoryProgress,
+  type StoryRow,
+} from '../sim/story';
+import type { DefenseAction } from '../sim/state';
 import { crops, npcs, quests, schedules } from '../data';
-import { npcName } from './dialogueData';
+import { npcName, npcTitle } from './dialogueData';
 import { advanceMinutes as simAdvanceMinutes, sleep as simSleep } from '../sim/clock';
 import {
   CROP_IDS,
@@ -16,9 +58,11 @@ import {
   MAX_HEART,
   PLAYER_START,
   REGION_SIZE,
+  SEASON_NAMES,
   SHIP_BOX,
   SHOP,
   SAVE_SLOTS,
+  seasonOfDay,
 } from '../sim/constants';
 import { isShipBoxOpen, isShopOpen, shipItem } from '../sim/economy';
 import {
@@ -44,7 +88,7 @@ import {
   regionTileKey,
   setRegionOfState,
 } from '../sim/regions';
-import { weatherOf } from '../sim/weather';
+import { WEATHER_NAMES, weatherOf } from '../sim/weather';
 import { spendEnergy } from '../sim/energy';
 import {
   harvest as farmingHarvest,
@@ -261,6 +305,7 @@ import {
 export { SAVE_KEY };
 
 export const SHOP_SEEDS: readonly CropId[] = ['parsnip', 'potato'];
+export const LLM_PER_SAVE_DAY = 8;
 
 export interface ActionResult {
   ok: boolean;
@@ -867,14 +912,23 @@ export class SimBridge {
   private runners: Record<string, ScheduleRunner> = {};
   private eventSeq = 0;
 
+  private llmClient: LlmClientLike;
+  private lastStoryNote: string | null = null;
+
   constructor(
     state: GameState,
-    options: { storage?: StorageLike | null; now?: () => number; slot?: number } = {},
+    options: {
+      storage?: StorageLike | null;
+      now?: () => number;
+      slot?: number;
+      llm?: LlmClientLike;
+    } = {},
   ) {
     this.state = state;
     this.storage = options.storage ?? null;
     this.now = options.now ?? (() => Date.now());
     this.slot = options.slot ?? 0;
+    this.llmClient = options.llm ?? createLlmClient();
     this.rumorBook = createRumorBook(state.rumors.map(toRumorRecord));
     this.loadMemories(state);
     syncBoard(state.board, state.rumors);
@@ -945,6 +999,7 @@ export class SimBridge {
       seed?: number;
       start?: { x: number; y: number };
       slot?: number;
+      llm?: LlmClientLike;
     } = {},
   ): SimBridge {
     const timestamp = now();
@@ -957,28 +1012,35 @@ export class SimBridge {
       storage: options.storage,
       now,
       slot: options.slot ?? 0,
+      llm: options.llm,
     });
   }
 
   static loadOrDefault(
     storage: StorageLike | null,
     now: () => number,
-    options: { start?: { x: number; y: number }; seed?: number; slot?: number } = {},
+    options: {
+      start?: { x: number; y: number };
+      seed?: number;
+      slot?: number;
+      llm?: LlmClientLike;
+    } = {},
   ): SimBridge {
     const slot = options.slot ?? readActiveSlot(storage ? asSaveStorage(storage) : null);
     if (storage) {
       const adapter = asSaveStorage(storage);
       const main = loadGame(adapter, { slot });
-      if (main.ok) return new SimBridge(main.state, { storage, now, slot });
+      if (main.ok) return new SimBridge(main.state, { storage, now, slot, llm: options.llm });
       // 主档损坏：保留原档，尝试上一版备份，最后才开新档。
       const backup = loadGame(adapter, { backup: true, slot });
-      if (backup.ok) return new SimBridge(backup.state, { storage, now, slot });
+      if (backup.ok) return new SimBridge(backup.state, { storage, now, slot, llm: options.llm });
     }
     return SimBridge.createNew(now, {
       storage,
       start: options.start,
       seed: options.seed,
       slot,
+      llm: options.llm,
     });
   }
 
@@ -1126,6 +1188,7 @@ export class SimBridge {
     }
     this.market = null;
     this.remember('laomai', 'npc_event', `春分集市收摊，农场主跑完了 ${reward.ordersDone} 个订单`, ['player']);
+    this.storyEvent({ type: 'festival', festival: 'spring_market', day: this.state.day });
     this.touch();
     this.save();
     return ok(
@@ -1194,7 +1257,42 @@ export class SimBridge {
     });
     settlePorchSleep(this.state);
     this.settleInferred(day);
+    this.settleCommitments(day);
     this.syncMemories();
+  }
+
+  /** M10：逾期未履行的承诺 −1 心，并生成 inferred 流言「他说话不算数」。 */
+  private settleCommitments(day: number): void {
+    const broken = settleOverdueCommitments(this.state.commitments, day);
+    for (const entry of broken) {
+      const npc = this.ensureNpc(entry.npcId);
+      npc.hearts = Math.max(0, npc.hearts - COMMITMENT_BREAK_HEARTS);
+      const rumor = commitmentBreakRumor(day, entry.npcId);
+      bookAddRumor(
+        this.rumorBook,
+        createRumor({
+          id: rumor.id,
+          subject: rumor.subject,
+          claim: rumor.claim,
+          valence: rumor.valence,
+          origin: rumor.origin,
+          source: rumor.source,
+          confidence: rumor.confidence,
+          refs: rumor.refs,
+        }),
+      );
+      this.remember(
+        entry.npcId,
+        'rumor_false',
+        `农场主答应给的${this.itemLabel(entry.item)}没给`,
+        ['player'],
+        -1,
+      );
+    }
+    if (broken.length > 0) {
+      this.syncRumors();
+      syncBoard(this.state.board, this.state.rumors);
+    }
   }
 
   private writeChronicles(chronicleDay: number): void {
@@ -1289,7 +1387,9 @@ export class SimBridge {
   // ── 耕种 ───────────────────────────────────────────────
 
   till(x: number, y: number, kind: TileKind | undefined): ActionResult {
-    return this.apply(tillTile(this.state, x, y, kind, this.region()));
+    const result = this.apply(tillTile(this.state, x, y, kind, this.region()));
+    if (result.ok) this.storyEvent({ type: 'action', action: 'till', day: this.state.day });
+    return result;
   }
 
   plant(x: number, y: number): ActionResult {
@@ -1306,7 +1406,10 @@ export class SimBridge {
 
   chop(x: number, y: number, kind: TileKind | undefined): ActionResult {
     const result = this.apply(chopTree(this.state, x, y, kind, this.region()));
-    if (result.ok) this.observeAction('chop');
+    if (result.ok) {
+      this.observeAction('chop');
+      this.storyEvent({ type: 'action', action: 'chop', day: this.state.day });
+    }
     return result;
   }
 
@@ -1472,6 +1575,7 @@ export class SimBridge {
     }
     this.remember(npcId, 'greet', `${npcName(npcId)}和农场主打过招呼`, ['player']);
     this.state.flags[`visit:${npcId}:${this.state.day}`] = 1;
+    this.storyEvent({ type: 'talk', npcId, day: this.state.day, region: this.region() });
     this.touch();
   }
 
@@ -1538,6 +1642,7 @@ export class SimBridge {
       result.correct ? 1 : -1,
     );
     this.observeAction('gift');
+    this.storyEvent({ type: 'action', action: 'gift', day: this.state.day });
     this.touch();
     this.save();
     return ok(
@@ -1553,6 +1658,7 @@ export class SimBridge {
     const rumor = bookAddRumor(this.rumorBook, createRumor(input));
     this.syncRumors();
     syncBoard(this.state.board, this.state.rumors);
+    this.storyEvent({ type: 'rumor', claim: input.claim, day: this.state.day });
     return rumor;
   }
 
@@ -1566,6 +1672,7 @@ export class SimBridge {
     if (next) {
       this.syncRumors();
       syncBoard(this.state.board, this.state.rumors);
+      this.storyEvent({ type: 'rumor', claim: next.claim, day: this.state.day });
     }
     return next;
   }
@@ -1693,6 +1800,7 @@ export class SimBridge {
   gatherAt(x: number, y: number): ActionResult {
     const item = gatherItemAt(this.state, this.region(), x, y);
     if (!item) return fail('这里没有可采的东西');
+    this.storyEvent({ type: 'action', action: 'gather', day: this.state.day });
     this.touch();
     this.save();
     return ok(`采到了${gatherItemName(item)}`);
@@ -1776,6 +1884,7 @@ export class SimBridge {
     if (!nightSecretAvailable(this.state, npcId)) return fail('这个点他不说夜里的秘密');
     const secret = listenNightSecret(this.state, npcId);
     if (!secret) return fail('今晚已经听过这条夜话了');
+    this.storyEvent({ type: 'night_secret', npcId, day: this.state.day });
     this.touch();
     this.save();
     return ok(secret.text);
@@ -1822,6 +1931,7 @@ export class SimBridge {
   donate(id: string, amount: number): ActionResult {
     const result = fundDonate(this.state, id, amount);
     if (result.ok) {
+      this.storyEvent({ type: 'action', action: 'donate', day: this.state.day });
       this.touch();
       this.save();
     }
@@ -1955,6 +2065,7 @@ export class SimBridge {
     this.feastPlan = null;
     this.feastSeating = {};
     this.vigil = null;
+    this.storyEvent({ type: 'festival', festival: kind, day: this.state.day });
     this.touch();
     this.save();
     const name = kind === 'summer_lantern' ? '夏至河灯' : kind === 'autumn_feast' ? '秋分丰收宴' : '冬至守夜';
@@ -2042,6 +2153,7 @@ export class SimBridge {
     if (!this.boardOpen()) return fail(`口供板第 ${BOARD_UNLOCK_DAY} 天才挂出来`);
     const question = boardLinkCards(this.state.board, aId, bId);
     if (!question) return fail('这两条说法对不上同一个话题，连不起来');
+    this.storyEvent({ type: 'board_link', day: this.state.day });
     this.touch();
     this.save();
     return ok(`连出一条问号：${question.claimA} / ${question.claimB}`);
@@ -2179,6 +2291,7 @@ export class SimBridge {
     npc.hearts = Math.min(MAX_HEART, npc.hearts + LETTER_DELIVER_HEARTS);
     this.remember(letter.to, 'gift_correct', `${npcName(letter.to)}收下了那封错投的信`, ['player'], 1, true, 8);
     const line = LETTER_RECEIVER_LINES[this.state.day % LETTER_RECEIVER_LINES.length];
+    this.storyEvent({ type: 'letter', day: this.state.day });
     this.touch();
     this.save();
     return ok(`${npcName(letter.to)}：「${line}」`);
@@ -2187,6 +2300,7 @@ export class SimBridge {
   openLetter(id: string): ActionResult {
     const letter = openLetterItem(this.state.letters, id, this.state.day);
     if (!letter) return fail('这封信已经不在门口了');
+    this.storyEvent({ type: 'letter', day: this.state.day });
     this.seedRumor({
       id: `letter_rumor_${letter.id}`,
       subject: letter.to,
@@ -2286,6 +2400,416 @@ export class SimBridge {
 
   boardTutorial(): boolean {
     return this.state.flags[BOARD_TUTORIAL_FLAG] === 1;
+  }
+
+  // ── M10 承诺 / M11 辩解 / 主线与短链 / LLM ─────────────
+
+  private storyEvent(event: StoryEvent): StoryProgress[] {
+    const progress = advanceStory(this.state, event);
+    if (progress.length > 0) {
+      this.lastStoryNote = progress[progress.length - 1].text;
+      this.touch();
+    }
+    return progress;
+  }
+
+  /** 推进一步剧情（测试与开发者入口）。 */
+  advanceStoryEvent(event: StoryEvent): StoryProgress[] {
+    const progress = this.storyEvent(event);
+    if (progress.length > 0) this.save();
+    return progress;
+  }
+
+  pollStoryNote(): string | null {
+    const note = this.lastStoryNote;
+    this.lastStoryNote = null;
+    return note;
+  }
+
+  storyRows(): StoryRow[] {
+    return simStoryRows(this.state);
+  }
+
+  storySummary(): string {
+    return storySummary(this.state);
+  }
+
+  storyOffer(npcId: string): StoryOfferInfo | null {
+    return storyOfferFor(this.state, npcId);
+  }
+
+  resolveStory(npcId: string, choice = 0): ActionResult {
+    const offer = storyOfferFor(this.state, npcId);
+    if (!offer) return fail('这条主线还没到能了结的时候');
+    const progress = simResolveStory(this.state, offer.storyId, choice, this.state.day);
+    if (progress.length === 0) return fail('这条主线已经结束了');
+    this.lastStoryNote = progress[progress.length - 1].text;
+    this.touch();
+    this.save();
+    return ok(progress[progress.length - 1].text);
+  }
+
+  /** 对话里的「问问镇上的事」：按主线进度给出修桥 / 卖地流言。 */
+  askTown(npcId: string): ActionResult {
+    const day = this.state.day;
+    const story = this.state.story;
+    if (
+      story.main.D.beats >= 2 &&
+      !this.state.rumors.some((rumor) => rumor.claim.includes('卖地'))
+    ) {
+      this.seedRumor({
+        id: `story_sell_${day}`,
+        subject: 'player',
+        claim: '农场主要卖地',
+        detail: { degree: '一些' },
+        valence: -1,
+        origin: 'inferred',
+        source: npcId,
+        confidence: 0.6,
+      });
+      this.touch();
+      this.save();
+      return ok(`${npcName(npcId)}打量你：「镇上都在传，你要卖地？」`);
+    }
+    if (story.main.A.beats === 0 && !this.state.rumors.some((rumor) => rumor.claim.includes('修桥'))) {
+      this.seedRumor({
+        id: `story_bridge_${day}`,
+        subject: 'shisan',
+        claim: '石三反对修桥',
+        detail: { degree: '一点' },
+        valence: -1,
+        origin: 'observed',
+        source: npcId,
+        confidence: 0.6,
+      });
+      this.touch();
+      this.save();
+      return ok(`${npcName(npcId)}压低声音：「石三反对修桥，谁说都不听。」`);
+    }
+    const known = this.state.rumors[0];
+    if (known) {
+      return ok(`${npcName(npcId)}：「听说${known.claim}。」`);
+    }
+    return ok(`${npcName(npcId)}：「镇上最近没什么新鲜事。」`);
+  }
+
+  // M10 承诺
+
+  commitments() {
+    return this.state.commitments.slice();
+  }
+
+  pendingCommitments() {
+    return this.state.commitments.filter((entry) => entry.state === 'pending');
+  }
+
+  templateCommitmentOptions() {
+    return templateCommitments(this.state.day);
+  }
+
+  llmLimit(): number {
+    return LLM_PER_SAVE_DAY;
+  }
+
+  private normalizeLlmDay(): void {
+    if (this.state.llm.day !== this.state.day) {
+      this.state.llm.day = this.state.day;
+      this.state.llm.used = 0;
+    }
+  }
+
+  llmUsed(): number {
+    this.normalizeLlmDay();
+    return this.state.llm.used;
+  }
+
+  llmRemaining(): number {
+    return Math.max(0, LLM_PER_SAVE_DAY - this.llmUsed());
+  }
+
+  llmConfigured(): boolean {
+    return this.llmClient.configured;
+  }
+
+  consumeLlmUse(): boolean {
+    this.normalizeLlmDay();
+    if (this.state.llm.used >= LLM_PER_SAVE_DAY) return false;
+    this.state.llm.used += 1;
+    return true;
+  }
+
+  recordPromise(npcId: string, promise: { target_day: number; item: string; to_npc: string }): ActionResult {
+    const input: PromiseInput = {
+      targetDay: promise.target_day,
+      item: promise.item,
+      toNpc: promise.to_npc,
+    };
+    if (!validPromise(input, this.state.day, npcId)) return fail('这个承诺不算数');
+    const commitment = createCommitment({
+      npcId,
+      item: input.item,
+      targetDay: input.targetDay,
+      createdDay: this.state.day,
+    });
+    if (!addCommitment(this.state.commitments, commitment)) return fail('承诺已经记满了');
+    this.remember(
+      npcId,
+      'player_said',
+      `农场主答应第${commitment.targetDay}天给${this.itemLabel(commitment.item)}`,
+      ['player'],
+    );
+    this.touch();
+    this.save();
+    return ok(`记下了：第 ${commitment.targetDay} 天给${npcName(npcId)}一个${this.itemLabel(commitment.item)}`);
+  }
+
+  makeTemplateCommitment(npcId: string, index: number): ActionResult {
+    const row = templateCommitments(this.state.day)[index];
+    if (!row) return fail('没有这个承诺模板');
+    return this.recordPromise(npcId, {
+      target_day: row.targetDay,
+      item: row.template.item,
+      to_npc: npcId,
+    });
+  }
+
+  dueCommitment(npcId: string) {
+    this.normalizeLlmDay();
+    const commitment = commitmentForNpc(this.state.commitments, npcId);
+    if (!commitment || commitment.targetDay > this.state.day) return null;
+    return commitment;
+  }
+
+  commitmentDueLine(npcId: string): string | null {
+    const commitment = this.dueCommitment(npcId);
+    if (!commitment) return null;
+    return dueCommitmentLine(commitment, this.state.day, (item) => this.itemLabel(item));
+  }
+
+  fulfillCommitmentFor(npcId: string): ActionResult {
+    this.normalizeLlmDay();
+    const commitment = commitmentForNpc(this.state.commitments, npcId);
+    if (!commitment) return fail('没有要履行的承诺');
+    const label = this.itemLabel(commitment.item);
+    if (!hasItem(this.state, commitment.item, 1)) return fail(`背包里没有${label}`);
+    inventoryRemove(this.state, commitment.item, 1);
+    if (!fulfillCommitment(this.state.commitments, commitment.id, this.state.day)) {
+      return fail('这条承诺已经结清了');
+    }
+    const npc = this.ensureNpc(npcId);
+    npc.hearts = Math.min(MAX_HEART, npc.hearts + COMMITMENT_FULFILL_HEARTS);
+    this.remember(npcId, 'gift_correct', `农场主履行了承诺：${label}`, ['player'], 1, true, 8);
+    this.touch();
+    this.save();
+    return ok(`你把${label}交给了${npcName(npcId)}（好感 +${COMMITMENT_FULFILL_HEARTS}）`);
+  }
+
+  // M11 辩解
+
+  defensibleRumor(npcId: string): Rumor | undefined {
+    return findDefensibleRumor(this.state.rumors, npcId);
+  }
+
+  canDefend(npcId: string): boolean {
+    const rumor = this.defensibleRumor(npcId);
+    if (!rumor) return false;
+    return !this.state.defense.log.some(
+      (entry) => entry.day === this.state.day && entry.npcId === npcId && entry.rumorId === rumor.id,
+    );
+  }
+
+  defenseLabel(action: DefenseAction): string {
+    return DEFENSE_LABELS[action];
+  }
+
+  defend(npcId: string, action: DefenseAction): ActionResult {
+    const rumor = this.defensibleRumor(npcId);
+    if (!rumor) return fail(`${npcName(npcId)}手上没有关于你的坏流言`);
+    if (
+      this.state.defense.log.some(
+        (entry) => entry.day === this.state.day && entry.npcId === npcId && entry.rumorId === rumor.id,
+      )
+    ) {
+      return fail('今天已经对这条流言辩解过了');
+    }
+    const resolution = resolveDefense({
+      seed: this.state.seed,
+      day: this.state.day,
+      npcId,
+      action,
+      rumor,
+      otherNpcIds: npcs.map((npc) => npc.id),
+      otherNpcName: (id) => npcName(id),
+    });
+    const record = this.rumorBook.rumors.find((entry) => entry.id === rumor.id);
+    if (record) {
+      record.confidence = resolution.confidence;
+      if (resolution.confidence === 0) record.stale = true;
+    }
+    if (resolution.fact) {
+      this.remember(npcId, 'player_said', `农场主承认了：${rumor.claim}`, ['player'], -1, true, 8);
+    }
+    if (resolution.heartsDelta !== 0) {
+      const npc = this.ensureNpc(npcId);
+      npc.hearts = Math.max(0, Math.min(MAX_HEART, npc.hearts + resolution.heartsDelta));
+    }
+    if (resolution.newRumor) {
+      bookAddRumor(
+        this.rumorBook,
+        createRumor({
+          id: resolution.newRumor.id,
+          subject: resolution.newRumor.subject,
+          claim: resolution.newRumor.claim,
+          valence: resolution.newRumor.valence,
+          origin: resolution.newRumor.origin,
+          source: resolution.newRumor.source,
+          confidence: resolution.newRumor.confidence,
+          refs: resolution.newRumor.refs,
+        }),
+      );
+    }
+    this.state.defense.log.push({
+      day: this.state.day,
+      npcId,
+      rumorId: rumor.id,
+      action,
+      success: resolution.success,
+      chance: resolution.chance,
+    });
+    this.syncRumors();
+    syncBoard(this.state.board, this.state.rumors);
+    this.touch();
+    this.save();
+    const label = DEFENSE_LABELS[action];
+    if (action === 'deny') {
+      return resolution.success
+        ? ok(`你否认了：「${rumor.claim}」${npcName(npcId)}不再当真`)
+        : fail(`否认失败，${npcName(npcId)}更信了（好感 −1）`);
+    }
+    if (action === 'admit') {
+      return ok(`你承认了：这条说法写进了${npcName(npcId)}的钉选记忆（好感 +1）`);
+    }
+    if (action === 'shift_blame') {
+      return resolution.success
+        ? ok(`你顺着话头把矛头引开了，${npcName(npcId)}的注意力移走了`)
+        : fail(`推托不成，${npcName(npcId)}皱起了眉（好感 −1）`);
+    }
+    return ok(`你选择了沉默（${label}），流言淡了一些`);
+  }
+
+  async defendWithText(npcId: string, text: string): Promise<ActionResult> {
+    const rumor = this.defensibleRumor(npcId);
+    if (!rumor) return fail(`${npcName(npcId)}手上没有关于你的坏流言`);
+    if (
+      this.state.defense.log.some(
+        (entry) => entry.day === this.state.day && entry.npcId === npcId && entry.rumorId === rumor.id,
+      )
+    ) {
+      return fail('今天已经对这条流言辩解过了');
+    }
+    let action = classifyDefenseText(text);
+    if (this.llmClient.configured && this.consumeLlmUse()) {
+      try {
+        const result = await this.llmClient.chat(
+          this.buildClientRequest(npcId, sanitizeInput(text, 120), 'defense'),
+        );
+        if (result.ok && result.reply.defense) action = result.reply.defense;
+      } catch {
+        // 回退到关键词分类
+      }
+    }
+    return this.defend(npcId, action);
+  }
+
+  // LLM 自由输入
+
+  private buildClientRequest(
+    npcId: string,
+    input: string,
+    kind: 'chat' | 'defense',
+  ): ClientChatRequest {
+    const def = npcs.find((npc) => npc.id === npcId);
+    const npcState = this.state.npcs[npcId];
+    const bank = this.memories[npcId];
+    const held = this.state.rumors
+      .filter((rumor) => rumorHeldBy(rumor, npcId))
+      .slice()
+      .sort((a, b) => b.confidence - a.confidence)[0];
+    const hearts = npcState?.hearts ?? 0;
+    const compactState = buildCompactState({
+      day: this.state.day,
+      seasonName: SEASON_NAMES[seasonOfDay(this.state.day)],
+      weatherName: WEATHER_NAMES[this.weather()],
+      npcName: def?.name ?? npcName(npcId),
+      npcRole: def?.role ?? npcTitle(npcId),
+      traits: this.npcTraits(npcId),
+      pinned: (bank?.pinned ?? []).map((event) => event.text),
+      episodic: (bank?.episodic ?? []).map((event) => event.text),
+      reflections: (bank?.reflections ?? []).map((item) => item.text),
+      chronicle: (bank?.chronicle ?? []).map((item) => item.text),
+      hearts,
+      trust: Math.min(1, hearts / 10),
+      relationTag: hearts >= 6 ? 'friend' : hearts <= 1 ? 'rival' : 'neutral',
+      rumor: held ? { claim: held.claim, confidence: held.confidence, ttl: held.ttl } : null,
+    });
+    return {
+      npcId,
+      saveId: `s${this.state.seed}_${this.slot}`,
+      day: this.state.day,
+      promptVersion: 'v1',
+      memoryVersion: 'm2',
+      input,
+      compactState,
+      ...(kind === 'defense' ? { kind } : {}),
+    };
+  }
+
+  /** 自由输入：配置了 API 且还有配额才调 LLM；否则走模板，不弹错。 */
+  async freeTalk(npcId: string, text: string): Promise<TemplateReply> {
+    const clean = sanitizeInput(text, 120);
+    const fallback = () => this.npcReply(npcId, 'inform', { day: this.state.day });
+    if (clean.length === 0) return fallback();
+    if (!this.llmClient.configured || !this.consumeLlmUse()) return fallback();
+    let result: ChatCallResult;
+    try {
+      result = await this.llmClient.chat(this.buildClientRequest(npcId, clean, 'chat'));
+    } catch {
+      result = { ok: false, reason: 'llm' };
+    }
+    if (!result.ok) return fallback();
+    const reply: ClientReply = result.reply;
+    this.remember(npcId, 'player_said', `农场主说：${clean}`, ['player'], 0);
+    for (const line of reply.remember) {
+      this.remember(npcId, 'player_said', line, ['player'], 0);
+    }
+    if (reply.rumor) {
+      const id = `llm_${this.state.day}_${npcId}_${this.rumorBook.rumors.length}`;
+      bookAddRumor(
+        this.rumorBook,
+        createRumor({
+          id,
+          subject: reply.rumor.subject,
+          claim: reply.rumor.claim,
+          valence: 0,
+          origin: 'inferred',
+          source: npcId,
+          confidence: reply.rumor.confidence,
+        }),
+      );
+      this.syncRumors();
+      syncBoard(this.state.board, this.state.rumors);
+      this.storyEvent({ type: 'rumor', claim: reply.rumor.claim, day: this.state.day });
+    }
+    if (reply.promise) this.recordPromise(npcId, reply.promise);
+    this.touch();
+    this.save();
+    return {
+      say: reply.say,
+      intent: reply.intent as TemplateInput['intent'],
+      affect: reply.affect as TemplateReply['affect'],
+      remember: reply.remember,
+      rumor: reply.rumor,
+    };
   }
 
   // ── 引导与存档 ─────────────────────────────────────────

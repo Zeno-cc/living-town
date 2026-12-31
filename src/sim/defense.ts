@@ -242,7 +242,8 @@ export function classifyDefenseText(text: string): DefenseAction {
   const clean = text.trim();
   if (clean.length === 0) return 'silence';
   if (/沉默|不说|不想说|算了|……|\.\.\.|^……$/.test(clean)) return 'silence';
-  if (/承认|是我|我做的|没错|对，是|是我干的/.test(clean)) return 'admit';
+  if (/不是我|没有|冤枉|不关我的事/.test(clean)) return 'deny';
+  if (/承认|是我|我做的|没错|对，是/.test(clean)) return 'admit';
   if (/是他|是她|都是|怪|他干的|她干的|推给/.test(clean)) return 'shift_blame';
   return 'deny';
 }
