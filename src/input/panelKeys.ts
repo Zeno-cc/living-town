@@ -5,7 +5,7 @@ import { RECIPES } from '../sim/gather';
 import { VIGIL_PICK, VIGIL_WORDS } from '../sim/rituals';
 import { RECORD_IDS } from '../sim/gramophone';
 import { WINDOW_STATES } from '../sim/lights';
-import { DIALOG_OPTION_COUNT, DIALOG_OPTIONS, optionResponse } from '../ui/dialogueData';
+import { DIALOG_OPTION_COUNT, optionResponse } from '../ui/dialogueData';
 import { itemName, SHOP_SEEDS, type SimBridge } from '../ui/simBridge';
 import { bumpUi, closePanel, showToast, uiState } from '../ui/uiState';
 import { copyShareCard, downloadShareCard } from '../ui/shareCard';
@@ -19,10 +19,33 @@ export const SLOT_ROW_COUNT = 3;
 export const NEWSPAPER_ROW_COUNT = 3;
 export const PORCH_ROW_COUNT = 2;
 
-/** 对话选项：委托人身上有进行中的委托时多一行「交付委托」。 */
+export const DEFENSE_OPTION = '辩解…';
+export const ASK_OPTION = '问问镇上的事';
+export const GIFT_OPTION = '送点东西';
+export const LEAVE_OPTION = '先走了';
+export const FREE_OPTION = '自由输入…';
+
+/** 对话选项：委托 / 辩解 / 承诺 / 主线终局 / 无 LLM 时的 3 个承诺模板。 */
 export function dialogOptions(bridge: SimBridge, npcId: string): string[] {
-  const options: string[] = [...DIALOG_OPTIONS];
-  if (bridge.questForGiver(npcId)) options.splice(2, 0, '交付委托');
+  const options: string[] = [ASK_OPTION, GIFT_OPTION];
+  if (bridge.questForGiver(npcId)) options.push('交付委托');
+  if (bridge.canDefend(npcId)) options.push(DEFENSE_OPTION);
+  const due = bridge.dueCommitment(npcId);
+  if (due) options.push(`履行承诺：${bridge.itemLabel(due.item)}`);
+  const offer = bridge.storyOffer(npcId);
+  if (offer) {
+    if (offer.choices.length > 0) {
+      for (const choice of offer.choices) options.push(`了结主线·${offer.title}：${choice}`);
+    } else {
+      options.push(`了结主线·${offer.title}`);
+    }
+  }
+  if (!bridge.llmConfigured()) {
+    bridge.templateCommitmentOptions().forEach((row) => {
+      options.push(`承诺：${row.template.label}`);
+    });
+  }
+  options.push(LEAVE_OPTION, FREE_OPTION);
   return options;
 }
 
@@ -59,6 +82,8 @@ export function panelRowCount(panel: string, bridge?: SimBridge): number {
     case 'porch':
       return PORCH_ROW_COUNT;
     case 'offline':
+      return 1;
+    case 'story':
       return 1;
     default:
       return 1;
@@ -306,55 +331,121 @@ function confirmDialog(bridge: SimBridge, now: number): void {
     closePanel();
     return;
   }
+  const npcId = dialog.npcId;
   if (uiState.inputMode) {
     const text = uiState.inputText.trim();
-    dialog.line = `（自由输入占位）「${text || '……'}」`;
+    const purpose = uiState.inputPurpose;
     uiState.inputMode = false;
     uiState.inputText = '';
-    uiState.cursor = DIALOG_OPTION_COUNT - 1;
-    bridge.state.flags['last_free_input'] = 1;
+    uiState.inputPurpose = 'free';
+    uiState.cursor = 0;
     bumpUi();
+    if (text.length === 0) {
+      dialog.line = purpose === 'defense' ? '你什么也没说。' : '你把话咽了回去。';
+      bumpUi();
+      return;
+    }
+    dialog.line = purpose === 'defense' ? '你在心里掂量着怎么说……' : '你开口了……';
+    bumpUi();
+    const pending =
+      purpose === 'defense'
+        ? bridge.defendWithText(npcId, text).then((result) => result.message)
+        : bridge.freeTalk(npcId, text).then((reply) => reply.say);
+    void pending.then((line) => {
+      if (uiState.dialog && uiState.dialog.npcId === npcId) {
+        uiState.dialog.line = line;
+        showToast(line, now);
+        bumpUi();
+      }
+    });
     return;
   }
   const cursor = uiState.cursor;
-  const labels = dialogOptions(bridge, dialog.npcId);
+  const labels = dialogOptions(bridge, npcId);
   const label = labels[cursor] ?? '';
-  if (label === '自由输入…') {
+  if (label === FREE_OPTION) {
     uiState.inputMode = true;
+    uiState.inputPurpose = 'free';
     uiState.inputText = '';
     bumpUi();
     return;
   }
-  if (label === '先走了') {
+  if (label === DEFENSE_OPTION) {
+    uiState.inputMode = true;
+    uiState.inputPurpose = 'defense';
+    uiState.inputText = '';
+    bumpUi();
+    return;
+  }
+  if (label === LEAVE_OPTION) {
     closePanel();
     return;
   }
   if (label === '交付委托') {
-    const result = bridge.turnInFromGiver(dialog.npcId);
+    const result = bridge.turnInFromGiver(npcId);
     dialog.line = result.message;
     showToast(result.message, now);
     uiState.cursor = 0;
     bumpUi();
     return;
   }
-  if (label === '送点东西') {
-    const result = bridge.giveGiftFromDialog(dialog.npcId);
+  if (label === GIFT_OPTION) {
+    const result = bridge.giveGiftFromDialog(npcId);
     dialog.line = result.message;
     showToast(result.message, now);
+    uiState.cursor = 0;
+    bumpUi();
+    return;
+  }
+  if (label.startsWith('履行承诺：')) {
+    const result = bridge.fulfillCommitmentFor(npcId);
+    dialog.line = result.message;
+    showToast(result.message, now);
+    uiState.cursor = 0;
+    bumpUi();
+    return;
+  }
+  if (label.startsWith('承诺：')) {
+    const templates = bridge.templateCommitmentOptions();
+    const templateIndex = templates.findIndex((row) => `承诺：${row.template.label}` === label);
+    const result = bridge.makeTemplateCommitment(npcId, templateIndex);
+    dialog.line = result.message;
+    showToast(result.message, now);
+    uiState.cursor = 0;
+    bumpUi();
+    return;
+  }
+  if (label.startsWith('了结主线·')) {
+    const offer = bridge.storyOffer(npcId);
+    if (!offer) {
+      dialog.line = '这条主线已经结束了。';
+    } else {
+      const choiceIndex = offer.choices.findIndex((choice) => label.endsWith(`：${choice}`));
+      const result = bridge.resolveStory(npcId, choiceIndex);
+      dialog.line = result.message;
+      showToast(result.message, now);
+    }
+    uiState.cursor = 0;
+    bumpUi();
+    return;
+  }
+  if (label === ASK_OPTION) {
+    const result = bridge.askTown(npcId);
+    dialog.line = result.message;
     uiState.cursor = 0;
     bumpUi();
     return;
   }
   const rumor = bridge.rumors()[0];
   dialog.line = rumor
-    ? bridge.npcLine(dialog.npcId, 'inform', {
+    ? bridge.npcLine(npcId, 'inform', {
         rumor: {
           subject: rumor.subject,
           claim: rumor.claim,
           confidence: rumor.confidence,
         },
       })
-    : optionResponse(dialog.npcId, 0, bridge.state);
+    : optionResponse(npcId, 0, bridge.state);
   uiState.cursor = 0;
   bumpUi();
 }
@@ -511,7 +602,7 @@ export function handleTextKey(key: string): boolean {
     bumpUi();
     return true;
   }
-  if (key.length === 1 && uiState.inputText.length < 40) {
+  if (key.length === 1 && uiState.inputText.length < 120) {
     uiState.inputText += key;
     bumpUi();
     return true;

@@ -18,18 +18,22 @@ export type PanelId =
   | 'testimony'
   | 'newspaper'
   | 'offline'
-  | 'porch';
+  | 'porch'
+  | 'story';
 
 export interface DialogState {
   npcId: string;
   line: string;
 }
 
+export type InputPurpose = 'free' | 'defense';
+
 export interface UiState {
   panel: PanelId;
   cursor: number;
   dialog: DialogState | null;
   inputMode: boolean;
+  inputPurpose: InputPurpose;
   inputText: string;
   toast: string;
   toastUntil: number;
@@ -45,6 +49,7 @@ export const uiState: UiState = {
   cursor: 0,
   dialog: null,
   inputMode: false,
+  inputPurpose: 'free',
   inputText: '',
   toast: '',
   toastUntil: 0,
@@ -63,6 +68,7 @@ export function openPanel(panel: PanelId): void {
   uiState.panel = panel;
   uiState.cursor = 0;
   uiState.inputMode = false;
+  uiState.inputPurpose = 'free';
   uiState.inputText = '';
   uiState.lanternChoice = 0;
   uiState.lanternFreqs = [];
@@ -75,6 +81,7 @@ export function closePanel(): void {
   uiState.cursor = 0;
   uiState.dialog = null;
   uiState.inputMode = false;
+  uiState.inputPurpose = 'free';
   uiState.inputText = '';
   uiState.lanternFreqs = [];
   uiState.vigilPicked = [];
@@ -92,6 +99,7 @@ export function resetUiState(): void {
   uiState.cursor = 0;
   uiState.dialog = null;
   uiState.inputMode = false;
+  uiState.inputPurpose = 'free';
   uiState.inputText = '';
   uiState.toast = '';
   uiState.toastUntil = 0;

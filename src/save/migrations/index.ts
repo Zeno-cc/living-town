@@ -7,7 +7,7 @@ import {
   SaveError,
   type Migration,
 } from '../../sim/save';
-import type { SaveV1, SaveV2, SaveV3 } from '../../sim/state';
+import type { SaveV1, SaveV2, SaveV3, SaveV4 } from '../../sim/state';
 
 function clampMinutes(minutes: number): number {
   if (!Number.isFinite(minutes)) return DAY_START_MINUTES;
@@ -30,7 +30,7 @@ const migrateV0: Migration = (raw) => {
     inventory: bag,
     checksum: '',
   } as unknown as SaveV1;
-  candidate.checksum = computeChecksum(candidate as unknown as SaveV3);
+  candidate.checksum = computeChecksum(candidate as unknown as SaveV4);
   return candidate as unknown as Record<string, unknown>;
 };
 
@@ -46,7 +46,7 @@ const migrateV1ToV2: Migration = (raw) => {
     records: [],
     checksum: '',
   } as unknown as SaveV2;
-  candidate.checksum = computeChecksum(candidate as unknown as SaveV3);
+  candidate.checksum = computeChecksum(candidate as unknown as SaveV4);
   return candidate as unknown as Record<string, unknown>;
 };
 
@@ -65,6 +65,39 @@ const migrateV2ToV3: Migration = (raw) => {
     porch: { resolved: false, choice: null, slip: false, knocked: false },
     checksum: '',
   } as unknown as SaveV3;
+  candidate.checksum = computeChecksum(candidate as unknown as SaveV4);
+  return candidate as unknown as Record<string, unknown>;
+};
+
+// v3 → v4：M2 最后一批新增承诺、辩解留痕、主线/短链进度与每存档每日 LLM 计数。
+const migrateV3ToV4: Migration = (raw) => {
+  const candidate = {
+    ...raw,
+    version: 4,
+    commitments: [],
+    defense: { log: [] },
+    story: {
+      main: {
+        A: { beats: 0, done: false, ending: '', choice: '', endedDay: 0 },
+        B: { beats: 0, done: false, ending: '', choice: '', endedDay: 0 },
+        C: { beats: 0, done: false, ending: '', choice: '', endedDay: 0 },
+        D: { beats: 0, done: false, ending: '', choice: '', endedDay: 0 },
+      },
+      short: {
+        alan: { beats: 0, done: false },
+        suhe: { beats: 0, done: false },
+        xiaoman: { beats: 0, done: false },
+        shisan: { beats: 0, done: false },
+        axun: { beats: 0, done: false },
+        baizhi: { beats: 0, done: false },
+        wenyuan: { beats: 0, done: false },
+        linyan: { beats: 0, done: false },
+      },
+      notes: [],
+    },
+    llm: { day: 0, used: 0 },
+    checksum: '',
+  } as unknown as SaveV4;
   candidate.checksum = computeChecksum(candidate);
   return candidate as unknown as Record<string, unknown>;
 };
@@ -73,6 +106,7 @@ export function registerMigrations(): void {
   MIGRATIONS[0] = migrateV0;
   MIGRATIONS[1] = migrateV1ToV2;
   MIGRATIONS[2] = migrateV2ToV3;
+  MIGRATIONS[3] = migrateV3ToV4;
 }
 
 registerMigrations();

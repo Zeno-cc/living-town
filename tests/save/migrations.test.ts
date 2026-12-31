@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { MIGRATIONS, migrateChain, parseSave, SaveError } from '../../src/sim/save';
 import { registerMigrations } from '../../src/save/migrations';
 import { loadGame, saveGame, type StorageLike } from '../../src/save/storage';
-import type { SaveV2, SaveV1, SaveV3 } from '../../src/sim/state';
+import type { SaveV2, SaveV1, SaveV4 } from '../../src/sim/state';
 
 function readFixture(name: string): string {
   return readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8');
@@ -31,24 +31,24 @@ describe('migration chain', () => {
     expect(typeof MIGRATIONS[0]).toBe('function');
   });
 
-  it('migrates the frozen v0 fixture into a valid v3 save', () => {
+  it('migrates the frozen v0 fixture into a valid v4 save', () => {
     const raw = readFixture('save-v0.json');
     const migrated = parseSave(raw);
-    const fixtureV3 = JSON.parse(readFixture('save-v3.json')) as SaveV3;
+    const fixtureV3 = JSON.parse(readFixture('save-v4.json')) as SaveV4;
     expect(migrated).toEqual(fixtureV3);
   });
 
-  it('migrates the frozen v1 fixture into a valid v3 save', () => {
+  it('migrates the frozen v1 fixture into a valid v4 save', () => {
     const raw = readFixture('save-v1.json');
     const migrated = parseSave(raw);
-    const fixtureV3 = JSON.parse(readFixture('save-v3.json')) as SaveV3;
+    const fixtureV3 = JSON.parse(readFixture('save-v4.json')) as SaveV4;
     expect(migrated).toEqual(fixtureV3);
   });
 
-  it('migrates the frozen v2 fixture into a valid v3 save with empty M2 defaults', () => {
+  it('migrates the frozen v2 fixture into a valid v4 save with empty M2 defaults', () => {
     const raw = readFixture('save-v2.json');
     const migrated = parseSave(raw);
-    const fixtureV3 = JSON.parse(readFixture('save-v3.json')) as SaveV3;
+    const fixtureV3 = JSON.parse(readFixture('save-v4.json')) as SaveV4;
     expect(migrated).toEqual(fixtureV3);
     expect(migrated.board).toEqual({ cards: [], questions: [] });
     expect(migrated.memories).toEqual({});

@@ -243,6 +243,70 @@ export interface SaveV3 extends Omit<SaveV2, 'version'> {
   porch: PorchState;
 }
 
+/** M10 承诺：LLM 解析出的结构化承诺，不存玩家原文。 */
+export interface Commitment {
+  id: string;
+  npcId: string;
+  item: string;
+  targetDay: number;
+  createdDay: number;
+  state: 'pending' | 'fulfilled' | 'broken';
+  settledDay?: number;
+}
+
+/** M11 辩解：每天对同一流言的同一当事人只能辩一次，结果留痕。 */
+export interface DefenseAttempt {
+  day: number;
+  npcId: string;
+  rumorId: string;
+  action: DefenseAction;
+  success: boolean;
+  chance: number;
+}
+
+export interface DefenseState {
+  log: DefenseAttempt[];
+}
+
+export type DefenseAction = 'deny' | 'admit' | 'shift_blame' | 'silence';
+
+export type StoryId = 'A' | 'B' | 'C' | 'D';
+
+export interface MainStoryState {
+  beats: number;
+  done: boolean;
+  ending: string;
+  choice: string;
+  endedDay: number;
+}
+
+export interface ShortStoryState {
+  beats: number;
+  done: boolean;
+}
+
+/** 4 条主线（3 节拍 + 终局）与 8 条短链（2 节拍）的进度。 */
+export interface StoryState {
+  main: Record<StoryId, MainStoryState>;
+  short: Record<string, ShortStoryState>;
+  notes: string[];
+}
+
+/** 每存档每天最多 8 次 LLM 请求的本地计数。 */
+export interface LlmUsage {
+  day: number;
+  used: number;
+}
+
+/** v4 存档：M2 最后一批（M10/M11 与主线/短链）。 */
+export interface SaveV4 extends Omit<SaveV3, 'version'> {
+  version: 4;
+  commitments: Commitment[];
+  defense: DefenseState;
+  story: StoryState;
+  llm: LlmUsage;
+}
+
 /** 存档里的记忆槽位（与 npc.MemoryBank 同形，避免 state ↔ npc 循环依赖）。 */
 export interface MemoryBankState {
   episodic: WorldEventState[];
@@ -296,7 +360,7 @@ export interface ChronicleState {
   refs: string[];
 }
 
-export type GameState = SaveV3;
+export type GameState = SaveV4;
 
 export interface SimSnapshot {
   day: GameDay;

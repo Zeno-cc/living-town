@@ -43,7 +43,7 @@ export interface AppDeps {
 
 export function cacheKeyFor(req: ChatRequest): string {
   const hash = createHash('sha256').update(req.input).digest('hex');
-  return `v1|npc:${req.npcId}|day:${req.day}|pv:${req.promptVersion}|mv:${req.memoryVersion}|h:${hash}`;
+  return `v1|npc:${req.npcId}|day:${req.day}|pv:${req.promptVersion}|mv:${req.memoryVersion}|k:${req.kind ?? 'chat'}|h:${hash}`;
 }
 
 function bearer(header: string | undefined): string | undefined {
