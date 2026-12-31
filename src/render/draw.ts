@@ -2,10 +2,10 @@
 
 import Phaser from 'phaser';
 import { MAP_W } from '../sim/constants';
-import type { CropId, TileState } from '../sim/state';
+import type { CropId, GameState, TileState } from '../sim/state';
 import type { SimBridge } from '../ui/simBridge';
 import { PALETTE, hex } from './palette';
-import { MAP_SIZE, TILE, inBounds, mapIndex, kindAt, type WorldMapData } from './worldMap';
+import { MAP_SIZE, TILE, inBounds, mapIndex, kindAt, stateTileKey, type WorldMapData } from './worldMap';
 
 const C = {
   grassDark: hex(PALETTE.grass[0]),
@@ -200,11 +200,17 @@ function drawBuilding(g: Phaser.GameObjects.Graphics, map: WorldMapData): void {
   }
 }
 
-export function drawGround(g: Phaser.GameObjects.Graphics, map: WorldMapData): void {
+export function drawGround(
+  g: Phaser.GameObjects.Graphics,
+  map: WorldMapData,
+  state: GameState | null = null,
+): void {
   g.clear();
   for (let y = 0; y < MAP_SIZE; y += 1) {
     for (let x = 0; x < MAP_SIZE; x += 1) {
-      const kind = map.tiles[mapIndex(x, y)];
+      const index = mapIndex(x, y);
+      const override = state?.tiles?.[stateTileKey(x, y)]?.kind;
+      const kind = override ?? map.tiles[index];
       switch (kind) {
         case 'grass':
           drawGrassTile(g, x, y);
@@ -326,6 +332,27 @@ export function drawCropsLayer(
     if (tile.crop) {
       drawCrop(g, px, py, tile.crop.crop, tile.crop.stage);
     }
+  }
+}
+
+export function drawDropsLayer(
+  g: Phaser.GameObjects.Graphics,
+  bridge: SimBridge,
+): void {
+  g.clear();
+  for (const drop of bridge.drops()) {
+    const px = drop.x * TILE;
+    const py = drop.y * TILE;
+    const fill =
+      drop.item === 'wood'
+        ? C.earth
+        : drop.item === 'stone'
+          ? hex(PALETTE.seasonWinter)
+          : C.cream;
+    g.fillStyle(C.outline, 0.8);
+    g.fillRect(px + 5, py + 10, 7, 4);
+    g.fillStyle(fill, 1);
+    g.fillRect(px + 6, py + 11, 5, 2);
   }
 }
 

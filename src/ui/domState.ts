@@ -3,9 +3,15 @@
 import type { SimBridge } from './simBridge';
 import type { UiState } from './uiState';
 
+export interface DomNpcPosition {
+  x: number;
+  y: number;
+}
+
 export interface DomExtra {
   playerX: number;
   playerY: number;
+  npcs?: Record<string, DomNpcPosition>;
 }
 
 export function syncDom(bridge: SimBridge, ui: UiState, extra: DomExtra): void {
@@ -25,5 +31,24 @@ export function syncDom(bridge: SimBridge, ui: UiState, extra: DomExtra): void {
   dataset.playerY = String(Math.round(extra.playerY));
   dataset.facing = s.player.facing;
   dataset.seed = bridge.selectedSeed ?? '';
+  dataset.parsnip = String(bridge.countItem('parsnip'));
+  dataset.wood = String(bridge.countItem('wood'));
+  dataset.stone = String(bridge.countItem('stone'));
+  let crops = 0;
+  let watered = 0;
+  for (const tile of Object.values(s.tiles)) {
+    if (tile.crop) crops += 1;
+    if (tile.watered) watered += 1;
+  }
+  dataset.crops = String(crops);
+  dataset.watered = String(watered);
+  dataset.quest = bridge.boardQuestInfo().status;
+  if (extra.npcs) {
+    for (const [id, pos] of Object.entries(extra.npcs)) {
+      const cap = `${id.charAt(0).toUpperCase()}${id.slice(1)}`;
+      dataset[`npc${cap}X`] = String(pos.x);
+      dataset[`npc${cap}Y`] = String(pos.y);
+    }
+  }
   dataset.ready = 'true';
 }

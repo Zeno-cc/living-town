@@ -73,6 +73,43 @@ export function stateTileKey(x: number, y: number): number {
   return y * MAP_W + x;
 }
 
+/** 日程节点 place → v0 64×64 地图上的落脚点。日程坐标按 128×128 设计，v0 按地名投影。 */
+export const SCHEDULE_PLACES: Record<string, { x: number; y: number }> = {
+  阿岚家: { x: 10, y: 28 },
+  农田: { x: 17, y: 45 },
+  广场: { x: 45, y: 23 },
+  杂货店: { x: 39, y: 20 },
+  酒馆: { x: 51, y: 19 },
+  周棠家: { x: 58, y: 13 },
+  老麦家: { x: 53, y: 21 },
+};
+
+export function projectSchedulePosition(
+  place: string,
+  x: number,
+  y: number,
+): { x: number; y: number } {
+  const spot = SCHEDULE_PLACES[place];
+  if (spot) return { x: spot.x, y: spot.y };
+  return {
+    x: Math.max(1, Math.min(MAP_SIZE - 2, x % MAP_SIZE)),
+    y: Math.max(1, Math.min(MAP_SIZE - 2, y % MAP_SIZE)),
+  };
+}
+
+/** 存档里被砍伐/清理过的格子会写 kind: 'grass'，覆盖静态地图。 */
+export function effectiveKindAt(
+  map: WorldMapData,
+  state: { tiles: Record<number, { kind?: TileKind }> } | null,
+  x: number,
+  y: number,
+): TileKind | undefined {
+  if (!inBounds(x, y)) return undefined;
+  const override = state?.tiles?.[stateTileKey(x, y)]?.kind;
+  if (override !== undefined) return override;
+  return map.tiles[mapIndex(x, y)];
+}
+
 function hash2(x: number, y: number): number {
   let h = Math.imul(x * 374761393 + y * 668265263, 1274126177);
   h ^= h >>> 13;
@@ -240,6 +277,12 @@ export function buildWorldMap(): WorldMapData {
   }
   for (const it of interactables) reserve(it.x, it.y, 1);
   for (const n of npcs) reserve(n.x, n.y, 1);
+  for (const spot of Object.values(SCHEDULE_PLACES)) {
+    reserve(spot.x, spot.y, 1);
+    if (tiles[mapIndex(spot.x, spot.y)] === 'tree') {
+      tiles[mapIndex(spot.x, spot.y)] = 'grass';
+    }
+  }
   reserve(start.x, start.y, 3);
 
   const trees: { x: number; y: number }[] = [];

@@ -4,6 +4,7 @@ import type { Facing } from '../sim/state';
 import { handlePanelKey, handleTextKey } from '../input/panelKeys';
 import {
   drawCropsLayer,
+  drawDropsLayer,
   drawGround,
   drawNightOverlay,
   drawWaterFrame,
@@ -11,9 +12,10 @@ import {
 import { playerTextureKey, TREE_TEXTURE, NPC_TEXTURE_PREFIX } from '../render/textures';
 import {
   buildWorldMap,
+  effectiveKindAt,
   inBounds,
   isSolidTile,
-  kindAt,
+  projectSchedulePosition,
   TILE,
   WORLD_PX,
   type Interactable,
