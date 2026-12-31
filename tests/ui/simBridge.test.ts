@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { CROPS, DAY_END_MINUTES, ENERGY_COST, GIFT, MAX_ENERGY } from '../../src/sim/constants';
 import { SAVE_KEY, SimBridge, stageFor, tutorialStepOf, type StorageLike } from '../../src/ui/simBridge';
+import { sellPriceFor } from '../../src/sim/pricing';
+import { weatherForDay } from '../../src/sim/weather';
 
 function makeBridge(seed = 42): SimBridge {
   return SimBridge.createNew(() => 1_700_000_000_000, { seed, start: { x: 8, y: 52 } });
@@ -62,8 +64,11 @@ describe('SimBridge 耕种循环', () => {
     expect(bridge.getTile(14, 47).crop?.crop).toBe('parsnip');
 
     for (let day = 0; day < CROPS.parsnip.days; day += 1) {
-      const water = bridge.waterIfPossible(14, 47);
-      expect(water?.ok).toBe(true);
+      const tile = bridge.getTile(14, 47);
+      if (!tile.watered) {
+        const water = bridge.waterIfPossible(14, 47);
+        expect(water?.ok).toBe(true);
+      }
       expect(bridge.waterIfPossible(14, 47)).toBeNull();
       bridge.sleep();
     }
@@ -130,14 +135,15 @@ describe('SimBridge 种子与经济', () => {
   it('出货箱次日 06:00 结算', () => {
     const bridge = makeBridge();
     bridge.addItem('parsnip', 3);
+    const unit = sellPriceFor(bridge.state, 'parsnip') as number;
     const result = bridge.shipAll();
     expect(result.ok).toBe(true);
-    expect(result.message).toContain('60');
+    expect(result.message).toContain(String(unit * 3));
     expect(bridge.countItem('parsnip')).toBe(0);
     const goldBefore = bridge.state.gold;
     const report = bridge.sleep();
-    expect(report.payout).toBe(3 * CROPS.parsnip.price);
-    expect(bridge.state.gold).toBe(goldBefore + 3 * CROPS.parsnip.price);
+    expect(report.payout).toBe(3 * unit);
+    expect(bridge.state.gold).toBe(goldBefore + 3 * unit);
   });
 
   it('出货箱没作物时失败', () => {

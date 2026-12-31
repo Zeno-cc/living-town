@@ -1,18 +1,20 @@
 import Phaser from 'phaser';
 import { facingDelta, resolveDirection } from '../input/keyMap';
-import type { Facing } from '../sim/state';
 import { handlePanelKey, handleTextKey } from '../input/panelKeys';
+import { npcs } from '../data';
 import {
   drawCropsLayer,
   drawDropsLayer,
   drawGround,
   drawNightOverlay,
+  drawRain,
   drawWaterFrame,
+  seasonTint,
 } from '../render/draw';
 import { playerTextureKey, TREE_TEXTURE, NPC_TEXTURE_PREFIX } from '../render/textures';
 import {
-  buildWorldMap,
   effectiveKindAt,
+  getRegionMap,
   inBounds,
   isSolidAt,
   mapIndex,
@@ -24,14 +26,13 @@ import {
   type NpcPlacement,
   type WorldMapData,
 } from '../render/worldMap';
+import { seasonOfDay } from '../sim/constants';
+import { regionOfState } from '../sim/regions';
+import { weatherForDay, weatherOf } from '../sim/weather';
+import type { Facing, RegionId, Season } from '../sim/state';
 import { syncDom } from '../ui/domState';
 import { SimBridge, type StorageLike } from '../ui/simBridge';
-import {
-  openPanel,
-  resetUiState,
-  showToast,
-  uiState,
-} from '../ui/uiState';
+import { openPanel, resetUiState, showToast, uiState } from '../ui/uiState';
 
 const PLAYER_SPEED = 64; // px/s = 4 tile/s
 
@@ -49,6 +50,7 @@ function safeStorage(): StorageLike | null {
 export class WorldScene extends Phaser.Scene {
   private bridge!: SimBridge;
   private map!: WorldMapData;
+  private regionId: RegionId = 'farm';
   private keys!: KeyMap;
   private player!: Phaser.GameObjects.Image;
   private groundG!: Phaser.GameObjects.Graphics;
@@ -56,12 +58,14 @@ export class WorldScene extends Phaser.Scene {
   private cropG!: Phaser.GameObjects.Graphics;
   private dropsG!: Phaser.GameObjects.Graphics;
   private targetG!: Phaser.GameObjects.Graphics;
+  private rainG!: Phaser.GameObjects.Graphics;
   private treeSprites = new Map<number, Phaser.GameObjects.Image>();
+  private buildingLabels: Phaser.GameObjects.Text[] = [];
   private npcSprites: Record<
     string,
     { sprite: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text }
   > = {};
-  private npcPositions: Record<string, { x: number; y: number }> = {};
+  private npcPositions: Record<string, { x: number; y: number; region: RegionId }> = {};
   private lastVersion = -1;
   private nightOverlay!: Phaser.GameObjects.Rectangle;
   private promptText!: Phaser.GameObjects.Text;
@@ -72,49 +76,31 @@ export class WorldScene extends Phaser.Scene {
   private walkClock = 0;
   private walkFrame = 0;
   private waterFrame = 0;
+  private rainFrame = 0;
   private lastTargetKey = -1;
   private reducedMotion = false;
+  private lastSeason: Season | null = null;
+  private transitioning = false;
 
   constructor() {
     super('World');
   }
 
   create(): void {
-    this.map = buildWorldMap();
     const storage = safeStorage();
     this.bridge = SimBridge.loadOrDefault(storage, () => Date.now(), {
-      start: this.map.start,
+      start: getRegionMap('farm').start,
     });
     this.registry.set('bridge', this.bridge);
     resetUiState();
+    this.transitioning = false;
+    this.treeSprites = new Map();
+    this.buildingLabels = [];
+    this.npcSprites = {};
+    this.npcPositions = {};
 
-    // 地面与建筑（砍树/清石后按存档覆盖重画）
+    // 地面与水
     this.groundG = this.add.graphics().setDepth(0);
-    drawGround(this.groundG, this.map, this.bridge.state);
-
-    // 树（带 y 排序深度）
-    for (const tree of this.map.trees) {
-      const sprite = this.add
-        .image(tree.x * TILE + 8, tree.y * TILE + 16, TREE_TEXTURE)
-        .setOrigin(0.5, 1)
-        .setDepth(tree.y * TILE + 15);
-      this.treeSprites.set(mapIndex(tree.x, tree.y), sprite);
-    }
-
-    // 建筑招牌
-    for (const building of this.map.buildings) {
-      this.add
-        .text(building.x * TILE + (building.w * TILE) / 2, building.y * TILE - 3, building.label, {
-          fontFamily: 'monospace',
-          fontSize: '8px',
-          color: '#f4f1d0',
-          backgroundColor: '#2b2320',
-          padding: { x: 2, y: 1 },
-        })
-        .setOrigin(0.5, 1)
-        .setDepth(2);
-    }
-
     this.waterG = this.add.graphics().setDepth(1);
     this.cropG = this.add.graphics().setDepth(5);
     this.dropsG = this.add.graphics().setDepth(5);
@@ -129,14 +115,14 @@ export class WorldScene extends Phaser.Scene {
       .setOrigin(0.5, 1)
       .setDepth(this.py);
 
-    // NPC：初始放在地图标记点，随后按日程投影更新
-    for (const npc of this.map.npcs) {
+    // NPC：8 位居民，精灵常驻，按日程投影所在区域显隐
+    for (const npc of npcs) {
       const sprite = this.add
-        .image(npc.x * TILE + TILE / 2, npc.y * TILE + TILE - 1, `${NPC_TEXTURE_PREFIX}-${npc.id}`)
+        .image(0, 0, `${NPC_TEXTURE_PREFIX}-${npc.id}`)
         .setOrigin(0.5, 1)
-        .setDepth(npc.y * TILE + TILE - 1);
+        .setVisible(false);
       const label = this.add
-        .text(npc.x * TILE + 8, npc.y * TILE - 2, npc.name, {
+        .text(0, 0, npc.name, {
           fontFamily: 'monospace',
           fontSize: '8px',
           color: '#f4f1d0',
@@ -144,11 +130,10 @@ export class WorldScene extends Phaser.Scene {
           padding: { x: 1, y: 0 },
         })
         .setOrigin(0.5, 1)
-        .setDepth(30);
+        .setDepth(30)
+        .setVisible(false);
       this.npcSprites[npc.id] = { sprite, label };
-      this.npcPositions[npc.id] = { x: npc.x, y: npc.y };
     }
-    this.updateNpcs();
 
     // 相机
     const camera = this.cameras.main;
@@ -166,7 +151,10 @@ export class WorldScene extends Phaser.Scene {
       .setDepth(60)
       .setAlpha(0);
 
-    // 交互提示（跟随目标格）
+    // 雨
+    this.rainG = this.add.graphics().setScrollFactor(0).setDepth(58);
+
+    // 交互提示
     this.promptText = this.add
       .text(0, 0, '', {
         fontFamily: 'monospace',
@@ -179,28 +167,30 @@ export class WorldScene extends Phaser.Scene {
       .setDepth(40)
       .setVisible(false);
 
-    // reduced-motion
     if (typeof matchMedia === 'function') {
       this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     }
 
-    this.redrawCrops();
-    drawWaterFrame(this.waterG, this.map, 0);
-    if (!this.reducedMotion) {
-      this.time.addEvent({
-        delay: 600,
-        loop: true,
-        callback: () => {
-          this.waterFrame = 1 - this.waterFrame;
-          drawWaterFrame(this.waterG, this.map, this.waterFrame);
-        },
-      });
-    }
+    this.loadRegion(this.bridge.region(), null, true);
+    this.updateNpcs();
+
+    this.time.addEvent({
+      delay: 600,
+      loop: true,
+      callback: () => {
+        this.waterFrame = 1 - this.waterFrame;
+        drawWaterFrame(this.waterG, this.map, this.waterFrame);
+        if (weatherOf(this.bridge.state) === 'rainy') {
+          this.rainFrame = 1 - this.rainFrame;
+          drawRain(this.rainG, this.rainFrame, 480, 270);
+        }
+      },
+    });
 
     // 键盘
     const keyboard = this.input.keyboard!;
     this.keys = keyboard.addKeys(
-      'W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,E,ONE,TWO,TAB,I,ESC,ENTER,F1',
+      'W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,E,ONE,TWO,TAB,I,ESC,ENTER,F1,F2',
     ) as KeyMap;
     keyboard.on('keydown', (event: KeyboardEvent) => {
       if (uiState.inputMode) {
@@ -219,17 +209,93 @@ export class WorldScene extends Phaser.Scene {
         event.key === 'Tab' ||
         event.key === ' ' ||
         event.key === 'F1' ||
+        event.key === 'F2' ||
         event.key.startsWith('Arrow')
       ) {
         event.preventDefault();
       }
     });
 
-    // UI 场景
     this.scene.launch('UI');
+
+    if (typeof window !== 'undefined') {
+      (window as unknown as { __town?: unknown }).__town = {
+        bridge: this.bridge,
+        weatherForDay,
+        teleport: (x: number, y: number) => this.teleport(x, y),
+      };
+    }
 
     this.lastVersion = this.bridge.version;
     this.syncDom();
+  }
+
+  /** 载入一个区域：重建树木与招牌，重画地面，可选设置出生点。 */
+  private loadRegion(region: RegionId, spawn: { x: number; y: number } | null, first = false): void {
+    this.regionId = region;
+    this.map = getRegionMap(region);
+
+    for (const sprite of this.treeSprites.values()) sprite.destroy();
+    this.treeSprites.clear();
+    for (const tree of this.map.trees) {
+      const sprite = this.add
+        .image(tree.x * TILE + 8, tree.y * TILE + 16, TREE_TEXTURE)
+        .setOrigin(0.5, 1)
+        .setDepth(tree.y * TILE + 15);
+      this.treeSprites.set(mapIndex(tree.x, tree.y), sprite);
+    }
+    for (const label of this.buildingLabels) label.destroy();
+    this.buildingLabels = [];
+    for (const building of this.map.buildings) {
+      const label = this.add
+        .text(
+          building.x * TILE + (building.w * TILE) / 2,
+          building.y * TILE - 3,
+          building.label,
+          {
+            fontFamily: 'monospace',
+            fontSize: '8px',
+            color: '#f4f1d0',
+            backgroundColor: '#2b2320',
+            padding: { x: 2, y: 1 },
+          },
+        )
+        .setOrigin(0.5, 1)
+        .setDepth(2);
+      this.buildingLabels.push(label);
+    }
+
+    if (spawn) {
+      this.bridge.state.player.x = spawn.x;
+      this.bridge.state.player.y = spawn.y;
+    }
+    if (!first || spawn) {
+      const pos = this.bridge.state.player;
+      this.px = pos.x * TILE + TILE / 2;
+      this.py = pos.y * TILE + TILE - 1;
+      this.facing = pos.facing;
+      this.player.setPosition(Math.round(this.px), Math.round(this.py)).setDepth(this.py);
+    }
+
+    this.lastSeason = seasonOfDay(this.bridge.state.day);
+    drawGround(this.groundG, this.map, this.bridge.state, this.lastSeason);
+    drawWaterFrame(this.waterG, this.map, this.waterFrame);
+    this.applySeasonTint();
+    this.applyWeather();
+    this.refreshWorld();
+    this.updateNpcs();
+    this.lastTargetKey = -1;
+  }
+
+  private applySeasonTint(): void {
+    const tint = seasonTint(seasonOfDay(this.bridge.state.day));
+    for (const sprite of this.treeSprites.values()) sprite.setTint(tint);
+  }
+
+  private applyWeather(): void {
+    const rainy = weatherOf(this.bridge.state) === 'rainy';
+    this.rainG.clear();
+    if (rainy) drawRain(this.rainG, this.rainFrame, 480, 270);
   }
 
   update(_time: number, delta: number): void {
@@ -239,11 +305,22 @@ export class WorldScene extends Phaser.Scene {
       this.refreshWorld();
     }
 
+    if (uiState.pendingReload) {
+      uiState.pendingReload = false;
+      this.reloadFromState();
+    }
+
     if (uiState.panel === 'none') {
       const rolled = this.bridge.tick(safeDelta).dayRolled;
       if (rolled) {
-        this.redrawCrops();
-        showToast(`第 ${this.bridge.state.day} 天`, this.time.now);
+        this.onDayRolled();
+      }
+      if (this.bridge.market) {
+        const settled = this.bridge.marketTick(safeDelta);
+        if (settled) {
+          showToast(settled.message, this.time.now);
+          this.redrawCrops();
+        }
       }
       this.handleMovement(safeDelta);
       this.handleGameplayKeys();
@@ -258,9 +335,48 @@ export class WorldScene extends Phaser.Scene {
     this.syncDom();
   }
 
+  private onDayRolled(): void {
+    this.redrawCrops();
+    const state = this.bridge.state;
+    const season = seasonOfDay(state.day);
+    if (season !== this.lastSeason) {
+      this.lastSeason = season;
+      drawGround(this.groundG, this.map, this.bridge.state, season);
+      this.applySeasonTint();
+      this.refreshTrees();
+    }
+    this.applyWeather();
+    const weather = weatherOf(state) === 'rainy' ? '雨' : '晴';
+    showToast(`第 ${state.day} 天 · ${weather}`, this.time.now);
+  }
+
+  /** 调试/测试用：把玩家放到指定格（不改变存档语义）。 */
+  private teleport(x: number, y: number): void {
+    this.px = x * TILE + TILE / 2;
+    this.py = y * TILE + TILE - 1;
+    this.bridge.state.player.x = x;
+    this.bridge.state.player.y = y;
+    this.player.setPosition(Math.round(this.px), Math.round(this.py)).setDepth(this.py);
+    this.lastTargetKey = -1;
+  }
+
+  private reloadFromState(): void {
+    this.bridge.state.player.facing = this.facing;
+    this.loadRegion(regionOfState(this.bridge.state), null, true);
+    const pos = this.bridge.state.player;
+    this.px = pos.x * TILE + TILE / 2;
+    this.py = pos.y * TILE + TILE - 1;
+    this.player.setPosition(Math.round(this.px), Math.round(this.py)).setDepth(this.py);
+    this.refreshWorld();
+  }
+
   // ── 移动与动画 ─────────────────────────────────────────
 
   private handleMovement(delta: number): void {
+    if (this.transitioning) {
+      this.setIdlePose();
+      return;
+    }
     const k = this.keys;
     const dir = resolveDirection({
       up: k.W.isDown || k.UP.isDown,
@@ -346,36 +462,49 @@ export class WorldScene extends Phaser.Scene {
     return this.map.interactables.find((it) => it.x === x && it.y === y);
   }
 
-  private npcAt(x: number, y: number): NpcPlacement | undefined {
-    return this.map.npcs.find((npc) => {
-      const pos = this.npcPositions[npc.id];
-      return pos && pos.x === x && pos.y === y;
-    });
+  private warpAt(x: number, y: number): Interactable | undefined {
+    return this.map.interactables.find((it) => it.kind === 'warp' && it.x === x && it.y === y);
   }
 
-  /** 按 sim 日程把 NPC 投影到 v0 地图并更新精灵位置。 */
+  private npcAt(x: number, y: number): NpcPlacement | undefined {
+    for (const npc of npcs) {
+      const pos = this.npcPositions[npc.id];
+      if (pos && pos.region === this.regionId && pos.x === x && pos.y === y) {
+        return { id: npc.id, name: npc.name, x, y, facing: 'down' };
+      }
+    }
+    return undefined;
+  }
+
+  /** 按 sim 日程把 NPC 投影到当前区域并更新精灵位置与显隐。 */
   private updateNpcs(): void {
-    const state = this.bridge.state;
-    for (const npc of this.map.npcs) {
+    for (const npc of npcs) {
       const sched = this.bridge.npcPosition(npc.id);
       if (!sched) continue;
       const spot = projectSchedulePosition(sched.place, sched.x, sched.y);
       const cur = this.npcPositions[npc.id];
-      if (cur && cur.x === spot.x && cur.y === spot.y) continue;
-      this.npcPositions[npc.id] = { x: spot.x, y: spot.y };
       const entry = this.npcSprites[npc.id];
+      if (!cur || cur.x !== spot.x || cur.y !== spot.y || cur.region !== spot.region) {
+        this.npcPositions[npc.id] = { x: spot.x, y: spot.y, region: spot.region };
+        if (entry) {
+          entry.sprite
+            .setPosition(spot.x * TILE + TILE / 2, spot.y * TILE + TILE - 1)
+            .setDepth(spot.y * TILE + TILE - 1);
+          entry.label.setPosition(spot.x * TILE + 8, spot.y * TILE - 2).setDepth(30);
+        }
+      }
       if (!entry) continue;
-      entry.sprite
-        .setPosition(spot.x * TILE + TILE / 2, spot.y * TILE + TILE - 1)
-        .setDepth(spot.y * TILE + TILE - 1);
-      entry.label
-        .setPosition(spot.x * TILE + 8, spot.y * TILE - 2)
-        .setDepth(30);
+      const visible = spot.region === this.regionId;
+      entry.sprite.setVisible(visible);
+      entry.label.setVisible(visible);
     }
   }
 
   private promptFor(x: number, y: number): string | null {
     const interactable = this.interactableAt(x, y);
+    if (this.bridge.market && interactable?.kind === 'stall' && interactable.crop) {
+      return `[E] 交付 ${interactable.label}`;
+    }
     if (interactable) return `[E] ${interactable.label}`;
     const npc = this.npcAt(x, y);
     if (npc) return `[E] 和${npc.name}说话`;
@@ -393,16 +522,26 @@ export class WorldScene extends Phaser.Scene {
 
   private updateTarget(): void {
     const { x, y } = this.targetTile();
+    const tile = this.playerTile();
+    const warp = this.warpAt(tile.x, tile.y);
     const key = this.bridge.version * 100000 + (inBounds(x, y) ? y * 100 + x : -1);
-    if (key === this.lastTargetKey) return;
-    this.lastTargetKey = key;
-    this.targetG.clear();
-    if (inBounds(x, y)) {
-      this.targetG.lineStyle(1, 0xf4f1d0, 0.85);
-      this.targetG.strokeRect(x * TILE, y * TILE, TILE, TILE);
+    if (key !== this.lastTargetKey) {
+      this.lastTargetKey = key;
+      this.targetG.clear();
+      if (inBounds(x, y)) {
+        this.targetG.lineStyle(1, 0xf4f1d0, 0.85);
+        this.targetG.strokeRect(x * TILE, y * TILE, TILE, TILE);
+      }
     }
     if (uiState.panel !== 'none') {
       this.promptText.setVisible(false);
+      return;
+    }
+    if (warp) {
+      this.promptText
+        .setText(`[E] ${warp.label}`)
+        .setPosition(tile.x * TILE + 8, tile.y * TILE - 2)
+        .setVisible(true);
       return;
     }
     const prompt = inBounds(x, y) ? this.promptFor(x, y) : null;
@@ -414,20 +553,29 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private redrawCrops(): void {
-    drawCropsLayer(this.cropG, this.bridge);
-    drawDropsLayer(this.dropsG, this.bridge);
+    drawCropsLayer(this.cropG, this.bridge, this.regionId);
+    drawDropsLayer(this.dropsG, this.bridge, this.regionId);
     this.lastTargetKey = -1;
+  }
+
+  private refreshTrees(): void {
+    for (const [index, sprite] of this.treeSprites) {
+      const y = Math.floor(index / this.map.size);
+      const x = index - y * this.map.size;
+      const tile = this.bridge.state.tiles[stateTileKey(this.regionId, x, y)];
+      sprite.setVisible(tile?.kind !== 'grass');
+    }
   }
 
   /** 存档覆盖变化后重画地面、树、作物、掉落。 */
   private refreshWorld(): void {
-    drawGround(this.groundG, this.map, this.bridge.state);
-    for (const [index, sprite] of this.treeSprites) {
-      const y = Math.floor(index / this.map.size);
-      const x = index - y * this.map.size;
-      const tile = this.bridge.state.tiles[stateTileKey(x, y)];
-      sprite.setVisible(tile?.kind !== 'grass');
+    const season = seasonOfDay(this.bridge.state.day);
+    if (season !== this.lastSeason) {
+      this.lastSeason = season;
+      drawGround(this.groundG, this.map, this.bridge.state, season);
+      this.applySeasonTint();
     }
+    this.refreshTrees();
     this.redrawCrops();
   }
 
@@ -456,6 +604,7 @@ export class WorldScene extends Phaser.Scene {
     if (this.justDown('ONE')) this.selectSeed(0);
     if (this.justDown('TWO')) this.selectSeed(1);
     if (this.justDown('TAB', 'I')) openPanel('backpack');
+    if (this.justDown('F2')) openPanel('slots');
     if (this.justDown('F1')) openPanel('help');
   }
 
@@ -487,14 +636,26 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private doInteract(): void {
+    if (this.transitioning) return;
+    const tile = this.playerTile();
+    const warp = this.warpAt(tile.x, tile.y);
+    if (warp) {
+      this.doWarp(warp);
+      return;
+    }
     const { x, y } = this.targetTile();
+    const interactable = this.interactableAt(x, y);
+    if (this.bridge.market && interactable?.kind === 'stall' && interactable.crop) {
+      const result = this.bridge.marketDeliver(interactable.crop);
+      showToast(result.message, this.time.now);
+      return;
+    }
     const water = this.bridge.waterIfPossible(x, y);
     if (water) {
       showToast(water.message, this.time.now);
       this.redrawCrops();
       return;
     }
-    const interactable = this.interactableAt(x, y);
     if (interactable) {
       this.useInteractable(interactable);
       return;
@@ -507,11 +668,27 @@ export class WorldScene extends Phaser.Scene {
     showToast('这里没有什么可以交互的', this.time.now);
   }
 
+  private doWarp(warp: Interactable): void {
+    if (!warp.target) return;
+    this.transitioning = true;
+    const cam = this.cameras.main;
+    const target = warp.target;
+    const spawn = warp.spawn ?? null;
+    cam.fadeOut(100, 0, 0, 0);
+    cam.once('camerafadeoutcomplete', () => {
+      const result = this.bridge.switchRegion(target, spawn ?? undefined);
+      this.loadRegion(target, spawn, true);
+      this.transitioning = false;
+      showToast(result.message, this.time.now);
+      cam.fadeIn(120, 0, 0, 0);
+    });
+  }
+
   private useInteractable(interactable: Interactable): void {
     switch (interactable.kind) {
       case 'bed': {
         const report = this.bridge.sleep();
-        this.redrawCrops();
+        this.onDayRolled();
         showToast(
           report.payout > 0
             ? `第 ${report.day} 天 · 出货入账 ${report.payout} 金币`
@@ -531,6 +708,11 @@ export class WorldScene extends Phaser.Scene {
         showToast(result.message, this.time.now);
         break;
       }
+      case 'festival': {
+        const result = this.bridge.startMarket();
+        showToast(result.message, this.time.now);
+        break;
+      }
       default:
         break;
     }
@@ -540,6 +722,5 @@ export class WorldScene extends Phaser.Scene {
     this.bridge.meetNpc(npcId);
     uiState.dialog = { npcId, line: this.bridge.npcLine(npcId, 'greet') };
     openPanel('dialog');
-    // openPanel 会把 cursor 归零；dialog 在 openPanel 之前赋值，保持引用
   }
 }

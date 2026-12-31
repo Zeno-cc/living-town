@@ -8,7 +8,8 @@ import { bumpUi, closePanel, showToast, uiState } from '../ui/uiState';
 export type PanelAction = 'up' | 'down' | 'confirm' | 'cancel' | 'backpack';
 
 export const SHOP_ROW_COUNT = SHOP_SEEDS.length + 1;
-export const BOARD_ROW_COUNT = 2;
+export const BOARD_ROW_COUNT = 3;
+export const SLOT_ROW_COUNT = 3;
 
 /** 对话选项：委托人身上有进行中的委托时多一行「交付委托」。 */
 export function dialogOptions(bridge: SimBridge, npcId: string): string[] {
@@ -27,6 +28,8 @@ export function panelRowCount(panel: string, bridge?: SimBridge): number {
       return SHOP_ROW_COUNT;
     case 'board':
       return BOARD_ROW_COUNT;
+    case 'slots':
+      return SLOT_ROW_COUNT;
     default:
       return 1;
   }
@@ -38,16 +41,28 @@ function moveCursor(delta: number, bridge?: SimBridge): void {
   bumpUi();
 }
 
-/** 告示板行文案：接取 → 进行中 → 可交付 → 已完成。 */
+/** 告示板行文案：两槽委托（接取 → 进行中 → 可交付 → 已完成）+ 关闭。 */
 export function boardRowText(index: number, bridge: SimBridge): string {
-  if (index !== 0) return '关闭';
-  const info = bridge.boardQuestInfo();
-  if (info.status === 'done') return '已完成';
+  const slots = bridge.boardSlots();
+  if (index >= slots.length + 1 && index >= BOARD_ROW_COUNT - 1) return '关闭';
+  const id = slots[index] ?? 'board_1';
+  if (index >= slots.length) return '关闭';
+  const info = bridge.boardQuestInfo(id);
+  if (info.status === 'done') return `已完成：${info.title}`;
   const progress = `${itemName(info.item)} ${Math.min(info.have, info.count)}/${info.count}`;
   if (info.status === 'active') {
-    return info.canTurnIn ? `交付委托（${progress}）` : `进行中（${progress}）`;
+    return info.canTurnIn
+      ? `交付委托：${info.title}（${progress}）`
+      : `进行中：${info.title}（${progress}）`;
   }
   return `接取委托：${info.title}`;
+}
+
+export function slotRowText(index: number, bridge: SimBridge): string {
+  const summary = bridge.slotSummaryAt(index);
+  const current = bridge.slot === index ? '（当前）' : '';
+  if (summary.day === null) return `存档槽 ${index + 1}${current} · 空`;
+  return `存档槽 ${index + 1}${current} · 第 ${summary.day} 天 · ${summary.gold} 金币`;
 }
 
 function confirmDialog(bridge: SimBridge, now: number): void {
@@ -121,20 +136,29 @@ function confirmShop(bridge: SimBridge, now: number): void {
 }
 
 function confirmBoard(bridge: SimBridge, now: number): void {
-  if (uiState.cursor === 1) {
+  const slots = bridge.boardSlots();
+  if (uiState.cursor >= slots.length) {
     closePanel();
     return;
   }
-  const info = bridge.boardQuestInfo();
+  const id = slots[uiState.cursor] ?? 'board_1';
+  const info = bridge.boardQuestInfo(id);
   if (info.status === 'done') {
     showToast('这条委托已经完成了', now);
     return;
   }
   const result =
-    info.status === 'active'
-      ? bridge.turnInBoardQuest('board_1')
-      : bridge.acceptBoardQuest('board_1');
+    info.status === 'active' ? bridge.turnInBoardQuest(id) : bridge.acceptBoardQuest(id);
   showToast(result.message, now);
+}
+
+function confirmSlots(bridge: SimBridge, now: number): void {
+  const result = bridge.switchSlot(uiState.cursor);
+  showToast(result.message, now);
+  if (result.ok) {
+    uiState.pendingReload = true;
+    closePanel();
+  }
 }
 
 export function handlePanelKey(
@@ -154,7 +178,9 @@ export function handlePanelKey(
     return;
   }
   if (action === 'backpack') {
-    if (uiState.panel === 'backpack' || uiState.panel === 'help') closePanel();
+    if (uiState.panel === 'backpack' || uiState.panel === 'help' || uiState.panel === 'slots') {
+      closePanel();
+    }
     return;
   }
   switch (uiState.panel) {
@@ -172,6 +198,11 @@ export function handlePanelKey(
       if (action === 'up') moveCursor(-1, bridge);
       else if (action === 'down') moveCursor(1, bridge);
       else if (action === 'confirm') confirmBoard(bridge, now);
+      break;
+    case 'slots':
+      if (action === 'up') moveCursor(-1, bridge);
+      else if (action === 'down') moveCursor(1, bridge);
+      else if (action === 'confirm') confirmSlots(bridge, now);
       break;
     case 'backpack':
     case 'help':

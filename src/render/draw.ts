@@ -1,10 +1,10 @@
 // 地面、建筑、水面、作物图层的程序化绘制。
 
 import Phaser from 'phaser';
-import { MAP_W } from '../sim/constants';
-import type { CropId, GameState, TileState } from '../sim/state';
+import { regionTiles } from '../sim/regions';
+import type { CropId, GameState, RegionId, Season } from '../sim/state';
 import type { SimBridge } from '../ui/simBridge';
-import { PALETTE, hex } from './palette';
+import { PALETTE, SEASON_TINTS, seasonGrass, hex } from './palette';
 import { MAP_SIZE, TILE, inBounds, mapIndex, kindAt, stateTileKey, type WorldMapData } from './worldMap';
 
 const C = {
@@ -35,6 +35,20 @@ const CROP_COLORS: Record<CropId, number> = {
   pumpkin: hex('#e07a3a'),
 };
 
+export function grassColorsFor(season: Season): GrassColors {
+  const palette = seasonGrass(season);
+  return {
+    dark: hex(palette[0]),
+    mid: hex(palette[1]),
+    light: hex(palette[2]),
+    tip: hex(palette[3]),
+  };
+}
+
+export function seasonTint(season: Season): number {
+  return SEASON_TINTS[season];
+}
+
 function hash2(x: number, y: number): number {
   let h = Math.imul(x * 374761393 + y * 668265263, 1274126177);
   h ^= h >>> 13;
@@ -42,17 +56,33 @@ function hash2(x: number, y: number): number {
   return (h ^ (h >>> 16)) >>> 0;
 }
 
-function drawGrassTile(g: Phaser.GameObjects.Graphics, x: number, y: number): void {
+export interface GrassColors {
+  dark: number;
+  mid: number;
+  light: number;
+  tip: number;
+}
+
+function defaultGrass(): GrassColors {
+  return { dark: C.grassDark, mid: C.grass, light: C.grassLight, tip: C.grassTip };
+}
+
+function drawGrassTile(
+  g: Phaser.GameObjects.Graphics,
+  x: number,
+  y: number,
+  grass: GrassColors = defaultGrass(),
+): void {
   const px = x * TILE;
   const py = y * TILE;
   const h = hash2(x, y);
   const patch = h % 7;
-  g.fillStyle(patch === 0 ? C.grassDark : patch < 3 ? C.grassLight : C.grass, 1);
+  g.fillStyle(patch === 0 ? grass.dark : patch < 3 ? grass.light : grass.mid, 1);
   g.fillRect(px, py, TILE, TILE);
   // 草叶细节
   const tx = px + (h >>> 3) % 13;
   const ty = py + (h >>> 7) % 12;
-  g.fillStyle((h & 1) === 0 ? C.grassDark : C.grassTip, 0.9);
+  g.fillStyle((h & 1) === 0 ? grass.dark : grass.tip, 0.9);
   g.fillRect(tx, ty, 1, 2);
   g.fillRect(tx + 3, (ty + 5) % TILE + py, 1, 1);
 }
@@ -116,8 +146,13 @@ function drawSoilTile(g: Phaser.GameObjects.Graphics, x: number, y: number): voi
   g.fillRect(px + TILE - 1, py, 1, TILE);
 }
 
-function drawStoneTile(g: Phaser.GameObjects.Graphics, x: number, y: number): void {
-  drawGrassTile(g, x, y);
+function drawStoneTile(
+  g: Phaser.GameObjects.Graphics,
+  x: number,
+  y: number,
+  grass: GrassColors = defaultGrass(),
+): void {
+  drawGrassTile(g, x, y, grass);
   const px = x * TILE;
   const py = y * TILE;
   g.fillStyle(C.outline, 1);
@@ -129,8 +164,13 @@ function drawStoneTile(g: Phaser.GameObjects.Graphics, x: number, y: number): vo
   g.fillRect(px + 5, py + 6, 3, 2);
 }
 
-function drawFlowerbedTile(g: Phaser.GameObjects.Graphics, x: number, y: number): void {
-  drawGrassTile(g, x, y);
+function drawFlowerbedTile(
+  g: Phaser.GameObjects.Graphics,
+  x: number,
+  y: number,
+  grass: GrassColors = defaultGrass(),
+): void {
+  drawGrassTile(g, x, y, grass);
   const px = x * TILE;
   const py = y * TILE;
   g.fillStyle(C.earth, 1);
@@ -204,16 +244,18 @@ export function drawGround(
   g: Phaser.GameObjects.Graphics,
   map: WorldMapData,
   state: GameState | null = null,
+  season: Season | null = null,
 ): void {
   g.clear();
+  const grass = season === null ? defaultGrass() : grassColorsFor(season);
   for (let y = 0; y < MAP_SIZE; y += 1) {
     for (let x = 0; x < MAP_SIZE; x += 1) {
       const index = mapIndex(x, y);
-      const override = state?.tiles?.[stateTileKey(x, y)]?.kind;
+      const override = state?.tiles?.[stateTileKey(map.region, x, y)]?.kind;
       const kind = override ?? map.tiles[index];
       switch (kind) {
         case 'grass':
-          drawGrassTile(g, x, y);
+          drawGrassTile(g, x, y, grass);
           break;
         case 'path':
           drawPathTile(g, x, y, C.earthLight);
@@ -228,16 +270,16 @@ export function drawGround(
           drawSoilTile(g, x, y);
           break;
         case 'stone':
-          drawStoneTile(g, x, y);
+          drawStoneTile(g, x, y, grass);
           break;
         case 'flowerbed':
-          drawFlowerbedTile(g, x, y);
+          drawFlowerbedTile(g, x, y, grass);
           break;
         case 'tree':
-          drawGrassTile(g, x, y);
+          drawGrassTile(g, x, y, grass);
           break;
         default:
-          drawGrassTile(g, x, y);
+          drawGrassTile(g, x, y, grass);
       }
     }
   }
@@ -304,15 +346,12 @@ function drawCrop(
 export function drawCropsLayer(
   g: Phaser.GameObjects.Graphics,
   bridge: SimBridge,
+  region: RegionId,
 ): void {
   g.clear();
-  const tiles = bridge.state.tiles;
-  for (const key of Object.keys(tiles)) {
-    const index = Number(key);
-    const x = index % MAP_W;
-    const y = Math.floor(index / MAP_W);
+  for (const entry of regionTiles(bridge.state, region)) {
+    const { x, y, tile } = entry;
     if (!inBounds(x, y)) continue;
-    const tile: TileState = tiles[index];
     const px = x * TILE;
     const py = y * TILE;
     if (tile.tilled) {
@@ -338,9 +377,11 @@ export function drawCropsLayer(
 export function drawDropsLayer(
   g: Phaser.GameObjects.Graphics,
   bridge: SimBridge,
+  region: RegionId,
 ): void {
   g.clear();
   for (const drop of bridge.drops()) {
+    if (drop.region !== region) continue;
     const px = drop.x * TILE;
     const py = drop.y * TILE;
     const fill =
@@ -354,6 +395,24 @@ export function drawDropsLayer(
     g.fillStyle(fill, 1);
     g.fillRect(px + 6, py + 11, 5, 2);
   }
+}
+
+export function drawRain(
+  g: Phaser.GameObjects.Graphics,
+  frame: number,
+  width: number,
+  height: number,
+): void {
+  g.clear();
+  g.lineStyle(1, 0x9fd9d4, 0.55);
+  const shift = frame === 0 ? 0 : 6;
+  for (let i = 0; i < 60; i += 1) {
+    const x = (i * 97 + shift * 13) % width;
+    const y = (i * 53 + shift * 17) % height;
+    g.lineBetween(x, y, x - 2, y + 5);
+  }
+  g.fillStyle(0x16324f, 0.18);
+  g.fillRect(0, 0, width, height);
 }
 
 export function drawNightOverlay(

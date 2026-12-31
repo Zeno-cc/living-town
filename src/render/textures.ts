@@ -16,8 +16,13 @@ export const NPC_TEXTURE_PREFIX = 'npc';
 
 const NPC_SHIRTS: Record<string, number> = {
   alan: hex(PALETTE.seasonSpring),
+  suhe: hex('#8fbf5f'),
   zhoutang: hex(PALETTE.water[2]),
   laomai: hex(PALETTE.seasonAutumn),
+  achao: hex(PALETTE.water[3]),
+  linyan: hex(PALETTE.seasonWinter),
+  shisan: hex(PALETTE.earth[3]),
+  xiaoman: hex(PALETTE.seasonSummer),
 };
 
 function makeTexture(

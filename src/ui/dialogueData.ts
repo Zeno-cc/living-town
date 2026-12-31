@@ -5,8 +5,13 @@ import type { GameState } from '../sim/state';
 
 export const NPC_INFO: Record<string, { name: string; title: string }> = {
   alan: { name: '阿岚', title: '住在农场边上的邻居' },
+  suhe: { name: '苏禾', title: '广场的花匠' },
   zhoutang: { name: '周棠', title: '种子店老板' },
   laomai: { name: '老麦', title: '酒馆老板' },
+  achao: { name: '阿潮', title: '渡口的摆渡人' },
+  linyan: { name: '林砚', title: '镇上小学的老师' },
+  shisan: { name: '石三', title: '修桥铺路的石匠' },
+  xiaoman: { name: '小满', title: '跑遍全镇的邮差' },
 };
 
 export const DIALOG_OPTIONS = ['问问镇上的事', '送点东西', '先走了', '自由输入…'] as const;

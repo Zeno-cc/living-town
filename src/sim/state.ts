@@ -1,6 +1,8 @@
 // 唯一类型源。跨模块类型一律从本文件导出（设计文档 §9.2 硬规则 3）。
 
 export type Season = 0 | 1 | 2 | 3;
+export type Weather = 'sunny' | 'rainy';
+export type RegionId = 'farm' | 'town' | 'shop' | 'tavern' | 'river' | 'square';
 export type GameDay = number;
 export type Facing = 'up' | 'down' | 'left' | 'right';
 export type CropId =
@@ -25,6 +27,7 @@ export type RumorOrigin = 'observed' | 'inferred' | 'player';
 export interface CropDef {
   id: CropId;
   name: string;
+  season: Season;
   seasons: Season[];
   seedPrice: number;
   days: number;

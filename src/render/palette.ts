@@ -21,3 +21,21 @@ export const PALETTE = {
 export function hex(value: string): number {
   return Number.parseInt(value.slice(1), 16);
 }
+
+export const SEASON_GRASS: Record<0 | 1 | 2 | 3, readonly [string, string, string, string]> = {
+  0: PALETTE.grass,
+  1: ['#18351f', '#275c2a', '#3f8a3a', '#7ec45a'],
+  2: ['#3a2a1a', '#6a4a24', '#9a7a34', '#c9a24a'],
+  3: ['#2a3a4a', '#5a7388', '#8fa8b8', '#d8e8f0'],
+};
+
+export const SEASON_TINTS: Record<0 | 1 | 2 | 3, number> = {
+  0: 0xffffff,
+  1: 0xe8f0d0,
+  2: 0xffd0a0,
+  3: 0xc8e0f0,
+};
+
+export function seasonGrass(season: 0 | 1 | 2 | 3): readonly [string, string, string, string] {
+  return SEASON_GRASS[season];
+}

@@ -125,6 +125,9 @@ function parseCrop(raw: unknown, index: number): CropDef {
     return season as Season;
   });
   if (seasons.length === 0) fail(`${path}.seasons`, 'at least one season is required');
+  const season = asInt(obj.season, `${path}.season`);
+  if (season < 0 || season > 3) fail(`${path}.season`, 'season must be 0..3');
+  if (!seasons.includes(season as Season)) fail(`${path}.season`, 'season must be listed in seasons');
   const days = asInt(obj.days, `${path}.days`);
   if (days < 1) fail(`${path}.days`, 'days must be >= 1');
   const yieldCount = asInt(obj.yield, `${path}.yield`);
@@ -132,6 +135,7 @@ function parseCrop(raw: unknown, index: number): CropDef {
   return {
     id: id as CropId,
     name: asString(obj.name, `${path}.name`),
+    season: season as Season,
     seasons,
     seedPrice: asNumber(obj.seedPrice, `${path}.seedPrice`),
     days,

@@ -196,7 +196,7 @@ describe('validateSave', () => {
     save.tiles = {
       abc: {},
       '-1': {},
-      '20000': {},
+      '40000': {},
       1: { kind: 4 },
       2: { tilled: 'yes' },
       3: { watered: 1 },
@@ -207,7 +207,7 @@ describe('validateSave', () => {
     const paths = issuePaths(validateSave(save));
     expect(paths).toContain('tiles.abc');
     expect(paths).toContain('tiles.-1');
-    expect(paths).toContain('tiles.20000');
+    expect(paths).toContain('tiles.40000');
     expect(paths).toContain('tiles.1');
     expect(paths).toContain('tiles.2');
     expect(paths).toContain('tiles.3');

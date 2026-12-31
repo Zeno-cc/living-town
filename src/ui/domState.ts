@@ -1,11 +1,14 @@
 // 把游戏状态写到 <body data-*>，供 e2e 断言。无 document 时（vitest）为空操作。
 
+import { seasonOfDay } from '../sim/constants';
+import { sellPriceFor } from '../sim/pricing';
 import type { SimBridge } from './simBridge';
 import type { UiState } from './uiState';
 
 export interface DomNpcPosition {
   x: number;
   y: number;
+  region?: string;
 }
 
 export interface DomExtra {
@@ -57,5 +60,25 @@ export function syncDom(bridge: SimBridge, ui: UiState, extra: DomExtra): void {
       dataset[`npc${cap}Y`] = String(pos.y);
     }
   }
+  dataset.region = bridge.region();
+  dataset.weather = bridge.weather();
+  dataset.season = String(seasonOfDay(s.day));
+  dataset.slot = String(bridge.slot);
+  dataset.festival = bridge.festivalDoneToday()
+    ? 'done'
+    : bridge.festivalToday()
+      ? 'open'
+      : 'none';
+  dataset.festivalPaused = bridge.clockPaused() ? 'true' : 'false';
+  dataset.market = bridge.market ? 'true' : 'false';
+  dataset.marketProgress = String(bridge.marketProgress());
+  dataset.marketOrder = bridge.marketOrder()?.crop ?? '';
+  dataset.marketRemaining = String(bridge.market ? Math.ceil(bridge.market.remainingMs) : 0);
+  for (const [id, pos] of Object.entries(extra.npcs ?? {})) {
+    if (pos.region === undefined) continue;
+    const cap = `${id.charAt(0).toUpperCase()}${id.slice(1)}`;
+    dataset[`npc${cap}Region`] = pos.region;
+  }
+  dataset.sellParsnip = String(sellPriceFor(s, 'parsnip') ?? 0);
   dataset.ready = 'true';
 }

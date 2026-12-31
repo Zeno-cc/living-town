@@ -61,10 +61,10 @@ describe('time constants', () => {
 });
 
 describe('map and energy constants', () => {
-  it('defines a 128x128 map', () => {
+  it('reserves tile space for six 64x64 regions', () => {
     expect(MAP_W).toBe(128);
-    expect(MAP_H).toBe(128);
-    expect(MAP_TILE_COUNT).toBe(16384);
+    expect(MAP_H).toBe(192);
+    expect(MAP_TILE_COUNT).toBe(6 * 64 * 64);
   });
 
   it('matches the §2.2 energy table', () => {
@@ -136,6 +136,9 @@ describe('crop table', () => {
   });
 
   it('assigns season availability', () => {
+    expect(CROPS.parsnip.season).toBe(0);
+    expect(CROPS.strawberry.season).toBe(1);
+    expect(CROPS.pumpkin.season).toBe(2);
     expect(CROPS.parsnip.seasons).toEqual([0]);
     expect(CROPS.potato.seasons).toEqual([0, 1]);
     expect(CROPS.strawberry.seasons).toEqual([1]);

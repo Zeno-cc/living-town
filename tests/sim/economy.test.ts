@@ -11,6 +11,7 @@ import {
   shipItem,
 } from '../../src/sim/economy';
 import { createNewSave } from '../../src/sim/save';
+import { sellPriceFor } from '../../src/sim/pricing';
 import type { GameState } from '../../src/sim/state';
 
 function fresh(): GameState {
@@ -94,7 +95,9 @@ describe('ship box', () => {
     state.flags[`${SHIP_FLAG_PREFIX}corn`] = 0;
     state.flags.lateNight = 1;
     const preview = shipBoxPreview(state);
-    expect(preview.gold).toBe(3 * 20 + 50);
+    expect(preview.gold).toBe(
+      3 * (sellPriceFor(state, 'parsnip') as number) + (sellPriceFor(state, 'potato') as number),
+    );
     expect(preview.items).toEqual([
       { item: 'parsnip', count: 3 },
       { item: 'potato', count: 1 },

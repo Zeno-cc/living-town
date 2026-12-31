@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { advanceMinutes, endDay, seasonOf, sleep, weekOf } from '../../src/sim/clock';
 import { DAY_END_MINUTES, DAY_START_MINUTES, MAX_ENERGY, STARTING_GOLD } from '../../src/sim/constants';
 import { createNewSave } from '../../src/sim/save';
+import { sellPriceFor } from '../../src/sim/pricing';
+import { weatherForDay } from '../../src/sim/weather';
 import type { GameState } from '../../src/sim/state';
 
 function fresh(): GameState {
@@ -127,14 +129,17 @@ describe('sleep and late night penalties', () => {
 });
 
 describe('endDay settlement', () => {
-  it('ships boxed crops and pays gold on rollover', () => {
+  it('ships boxed crops and pays the day price on rollover', () => {
     const state = fresh();
     state.inventory.push({ item: 'parsnip', count: 3 });
     state.flags['ship:parsnip'] = 3;
+    const unit = sellPriceFor(state, 'parsnip') as number;
+    expect(unit).toBeGreaterThanOrEqual(16);
+    expect(unit).toBeLessThanOrEqual(24);
     const report = endDay(state);
-    expect(report.shippedGold).toBe(60);
+    expect(report.shippedGold).toBe(unit * 3);
     expect(report.shippedItems).toEqual([{ item: 'parsnip', count: 3 }]);
-    expect(state.gold).toBe(STARTING_GOLD + 60);
+    expect(state.gold).toBe(STARTING_GOLD + unit * 3);
     expect(state.flags['ship:parsnip']).toBeUndefined();
   });
 
@@ -144,7 +149,8 @@ describe('endDay settlement', () => {
     const report = endDay(state);
     expect(report.grown).toBe(1);
     expect(state.tiles[0].crop?.daysGrown).toBe(1);
-    expect(state.tiles[0].watered).toBe(false);
+    expect(state.tiles[0].watered).toBe(weatherForDay(42, 2) === 'rainy');
+    expect(report.weather).toBe(weatherForDay(42, 2));
 
     const winter = createNewSave(42, 1);
     winter.day = 28;
