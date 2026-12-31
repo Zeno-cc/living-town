@@ -16,6 +16,12 @@ export type Intent = (typeof INTENTS)[number];
 export const AFFECTS = ['warm', 'neutral', 'cold', 'angry', 'sad'] as const;
 export type Affect = (typeof AFFECTS)[number];
 
+export const DEFENSES = ['deny', 'admit', 'shift_blame', 'silence'] as const;
+export type Defense = (typeof DEFENSES)[number];
+
+export const KINDS = ['chat', 'defense'] as const;
+export type ChatKind = (typeof KINDS)[number];
+
 export const MAX_SAY = 160;
 export const MAX_REMEMBER = 2;
 export const MAX_REMEMBER_LEN = 40;
@@ -30,12 +36,20 @@ export interface Rumor {
   confidence: number;
 }
 
+export interface PromiseObj {
+  target_day: number;
+  item: string;
+  to_npc: string;
+}
+
 export interface ChatOutput {
   say: string;
   intent: Intent;
   affect: Affect;
   remember: string[];
   rumor: Rumor | null;
+  promise?: PromiseObj | null;
+  defense?: Defense | null;
 }
 
 export interface CompactState {
@@ -54,6 +68,7 @@ export interface ChatRequest {
   memoryVersion: string;
   input: string;
   compactState: CompactState;
+  kind?: ChatKind;
 }
 
 export type Validation<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -76,7 +91,7 @@ const STATE_LIMITS: Record<keyof CompactState, number> = {
 
 export function validateChatRequest(body: unknown): Validation<ChatRequest> {
   if (!isRecord(body)) return { ok: false, error: 'body' };
-  const { npcId, saveId, day, promptVersion, memoryVersion, input, compactState } = body;
+  const { npcId, saveId, day, promptVersion, memoryVersion, input, compactState, kind } = body;
   if (!isString(npcId, 1, 40) || !/^[a-zA-Z0-9_-]+$/.test(npcId)) return { ok: false, error: 'npcId' };
   if (!isString(saveId, 1, 64) || !/^[a-zA-Z0-9_-]+$/.test(saveId)) return { ok: false, error: 'saveId' };
   if (typeof day !== 'number' || !Number.isInteger(day) || day < 1 || day > 100000) {
@@ -87,6 +102,9 @@ export function validateChatRequest(body: unknown): Validation<ChatRequest> {
   }
   if (memoryVersion !== undefined && !(typeof memoryVersion === 'string' && memoryVersion.length <= 64) && !(typeof memoryVersion === 'number' && Number.isFinite(memoryVersion))) {
     return { ok: false, error: 'memoryVersion' };
+  }
+  if (kind !== undefined && (typeof kind !== 'string' || !(KINDS as readonly string[]).includes(kind))) {
+    return { ok: false, error: 'kind' };
   }
   if (!isString(input, 1, 400)) return { ok: false, error: 'input' };
   const cleanInput = sanitizeInput(input);
@@ -118,6 +136,7 @@ export function validateChatRequest(body: unknown): Validation<ChatRequest> {
       memoryVersion: memoryVersion === undefined ? '0' : String(memoryVersion),
       input: cleanInput,
       compactState: state,
+      ...(kind === undefined ? {} : { kind: kind as ChatKind }),
     },
   };
 }
@@ -163,6 +182,45 @@ export function validateChatOutput(raw: unknown): Validation<ChatOutput> {
       confidence: Math.round(confidence * 100) / 100,
     };
   }
+  let cleanPromise: PromiseObj | null | undefined;
+  if (raw.promise !== undefined) {
+    if (raw.promise === null) {
+      cleanPromise = null;
+    } else {
+      if (!isRecord(raw.promise)) return { ok: false, error: 'promise' };
+      const { target_day: targetDay, item, to_npc: toNpc } = raw.promise;
+      if (
+        typeof targetDay !== 'number' ||
+        !Number.isInteger(targetDay) ||
+        targetDay < 1 ||
+        targetDay > 100000
+      ) {
+        return { ok: false, error: 'promise.target_day' };
+      }
+      if (!isString(item, 1, MAX_REMEMBER_LEN)) return { ok: false, error: 'promise.item' };
+      if (!isString(toNpc, 1, 40) || !/^[a-zA-Z0-9_-]+$/.test(toNpc)) {
+        return { ok: false, error: 'promise.to_npc' };
+      }
+      cleanPromise = {
+        target_day: targetDay,
+        item: sanitizeText(item, MAX_REMEMBER_LEN),
+        to_npc: toNpc,
+      };
+    }
+  }
+  let cleanDefense: Defense | null | undefined;
+  if (raw.defense !== undefined) {
+    if (raw.defense === null) {
+      cleanDefense = null;
+    } else if (
+      typeof raw.defense === 'string' &&
+      (DEFENSES as readonly string[]).includes(raw.defense)
+    ) {
+      cleanDefense = raw.defense as Defense;
+    } else {
+      return { ok: false, error: 'defense' };
+    }
+  }
   return {
     ok: true,
     value: {
@@ -171,6 +229,8 @@ export function validateChatOutput(raw: unknown): Validation<ChatOutput> {
       affect: affect as Affect,
       remember: cleanRemember,
       rumor: cleanRumor,
+      ...(cleanPromise === undefined ? {} : { promise: cleanPromise }),
+      ...(cleanDefense === undefined ? {} : { defense: cleanDefense }),
     },
   };
 }

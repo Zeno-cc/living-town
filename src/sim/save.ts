@@ -18,8 +18,10 @@ import { createLetterBook } from './letters';
 import { emptyOffline } from './offline';
 import { createPorch } from './porch';
 import { emptyReputation } from './reputation';
+import { createStoryState } from './story';
 import type {
   BoardCard,
+  Commitment,
   Facing,
   GameState,
   ItemStack,
@@ -27,10 +29,11 @@ import type {
   QuestStatus,
   Rumor,
   SaveV3,
+  SaveV4,
   TileState,
 } from './state';
 
-export const SAVE_VERSION = 3 as const;
+export const SAVE_VERSION = 4 as const;
 export const MAX_SAVE_BYTES = 256 * 1024;
 
 const FACINGS: readonly Facing[] = ['up', 'down', 'left', 'right'];
@@ -67,7 +70,7 @@ export function canonicalJson(value: unknown): string {
   return `{${parts.join(',')}}`;
 }
 
-export function computeChecksum(state: SaveV3): string {
+export function computeChecksum(state: SaveV4): string {
   const { checksum: _checksum, ...body } = state;
   return fnv1a(canonicalJson(body));
 }
@@ -269,6 +272,7 @@ export function validateSave(raw: unknown): ValidationIssue[] {
     push('checksum', 'checksum must be 8 lowercase hex characters');
   }
   validateM2Fields(raw, push);
+  validateM2cFields(raw, push);
 
   return issues;
 }
@@ -355,11 +359,73 @@ function validateM2Fields(
   }
 }
 
+function isCommitment(value: unknown): value is Commitment {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'string' &&
+    typeof value.npcId === 'string' &&
+    typeof value.item === 'string' &&
+    isInteger(value.targetDay) &&
+    isInteger(value.createdDay) &&
+    (value.state === 'pending' || value.state === 'fulfilled' || value.state === 'broken')
+  );
+}
+
+function validateM2cFields(
+  raw: Record<string, unknown>,
+  push: (path: string, message: string) => void,
+): void {
+  if (!Array.isArray(raw.commitments) || !raw.commitments.every(isCommitment)) {
+    push('commitments', 'commitments must be a Commitment array');
+  }
+  const defense = raw.defense;
+  if (!isRecord(defense) || !Array.isArray(defense.log)) {
+    push('defense', 'defense must be an object with a log array');
+  }
+  const story = raw.story;
+  if (
+    !isRecord(story) ||
+    !isRecord(story.main) ||
+    !isRecord(story.short) ||
+    !isStringArray(story.notes)
+  ) {
+    push('story', 'story must have main, short and notes');
+  } else {
+    for (const id of ['A', 'B', 'C', 'D']) {
+      const entry = story.main[id];
+      if (
+        !isRecord(entry) ||
+        !isInteger(entry.beats) ||
+        entry.beats < 0 ||
+        entry.beats > 3 ||
+        typeof entry.done !== 'boolean'
+      ) {
+        push(`story.main.${id}`, 'invalid main story state');
+      }
+    }
+    for (const [id, entry] of Object.entries(story.short)) {
+      if (
+        !isRecord(entry) ||
+        !isInteger(entry.beats) ||
+        entry.beats < 0 ||
+        entry.beats > 2 ||
+        typeof entry.done !== 'boolean'
+      ) {
+        push(`story.short.${id}`, 'invalid short story state');
+      }
+    }
+  }
+  const llm = raw.llm;
+  if (!isRecord(llm) || !isInteger(llm.day) || !isInteger(llm.used) || llm.used < 0) {
+    push('llm', 'llm must be { day, used }');
+  }
+}
+
 export type Migration = (raw: Record<string, unknown>) => Record<string, unknown>;
 
 export const MIGRATIONS: Record<number, Migration> = {};
 
-export function migrateChain(raw: unknown): SaveV3 {
+export function migrateChain(raw: unknown): SaveV4 {
   if (!isRecord(raw)) {
     throw new SaveError('save is not an object');
   }
@@ -384,15 +450,15 @@ export function migrateChain(raw: unknown): SaveV3 {
     }
     version = nextVersion;
   }
-  return data as unknown as SaveV3;
+  return data as unknown as SaveV4;
 }
 
-export function serializeSave(state: SaveV3): string {
-  const body: SaveV3 = { ...state, checksum: computeChecksum(state) };
+export function serializeSave(state: SaveV4): string {
+  const body: SaveV4 = { ...state, checksum: computeChecksum(state) };
   return JSON.stringify(body);
 }
 
-export function parseSave(text: string): SaveV3 {
+export function parseSave(text: string): SaveV4 {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -412,11 +478,11 @@ export function parseSave(text: string): SaveV3 {
   if (migrated.checksum !== expected) {
     throw new SaveError('save checksum mismatch');
   }
-  return migrated;
+  return migrated as unknown as SaveV4;
 }
 
-export function createNewSave(seed: number, savedAt: number): SaveV3 {
-  const state: SaveV3 = {
+export function createNewSave(seed: number, savedAt: number): SaveV4 {
+  const state: SaveV4 = {
     version: SAVE_VERSION,
     seed,
     day: STARTING_DAY,
@@ -444,6 +510,10 @@ export function createNewSave(seed: number, savedAt: number): SaveV3 {
     offline: emptyOffline(),
     newspaper: null,
     porch: createPorch(),
+    commitments: [],
+    defense: { log: [] },
+    story: createStoryState(),
+    llm: { day: 0, used: 0 },
     savedAt,
     checksum: '',
   };
