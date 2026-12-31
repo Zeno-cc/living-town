@@ -226,6 +226,37 @@ export function consumeMention(bank: MemoryBank): string | undefined {
   return bank.pendingMention.shift();
 }
 
+function findMentionedEvent(bank: MemoryBank, id: string): WorldEvent | undefined {
+  return (
+    bank.pinned.find((event) => event.id === id) ??
+    bank.episodic.find((event) => event.id === id) ??
+    bank.eventLog.find((event) => event.id === id)
+  );
+}
+
+/** pendingMention 里第一条非编年史事件（居民自发事件 / 玩家话语等）。 */
+export function pendingEventMention(bank: MemoryBank): WorldEvent | undefined {
+  for (const id of bank.pendingMention) {
+    if (id.startsWith('chronicle:')) continue;
+    const event = findMentionedEvent(bank, id);
+    if (event) return event;
+  }
+  return undefined;
+}
+
+/** 首次对话提起该事件：出队并返回。 */
+export function consumeEventMention(bank: MemoryBank): WorldEvent | undefined {
+  const event = pendingEventMention(bank);
+  if (!event) return undefined;
+  const index = bank.pendingMention.indexOf(event.id);
+  if (index !== -1) bank.pendingMention.splice(index, 1);
+  return event;
+}
+
+export function eventMentionLine(event: WorldEvent): string {
+  return `「${event.text}，你也听说了吧？」`;
+}
+
 export function addReflection(bank: MemoryBank, reflection: Reflection): void {
   bank.reflections.push(reflection);
   while (bank.reflections.length > MEMORY_CAPACITY.reflections) {

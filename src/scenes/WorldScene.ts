@@ -14,6 +14,7 @@ import {
 import {
   CHARS_KEY,
   TILES_KEY,
+  WALK_FRAMES,
   npcFacing,
   npcTextureKey,
   playerTextureKey,
@@ -553,11 +554,11 @@ export class WorldScene extends Phaser.Scene {
     this.walkClock += delta;
     if (this.walkClock >= 140) {
       this.walkClock = 0;
-      this.walkFrame = this.walkFrame === 0 ? 1 : 0;
-      if (this.walkFrame === 1) playFootstep(this.stepCount++);
+      this.walkFrame = (this.walkFrame + 1) % WALK_FRAMES;
+      if (this.walkFrame % 2 === 1) playFootstep(this.stepCount++);
     }
     this.player.setTexture(CHARS_KEY, playerTextureKey(this.facing, this.walkFrame));
-    const bob = !this.reducedMotion && this.walkFrame === 1 ? 1 : 0;
+    const bob = !this.reducedMotion && this.walkFrame % 2 === 1 ? 1 : 0;
     this.player.setPosition(Math.round(this.px), Math.round(this.py) - bob);
     this.player.setDepth(this.py);
   }

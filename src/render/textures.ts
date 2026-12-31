@@ -6,6 +6,9 @@ export { CHARS_KEY, TILES_KEY } from './atlas';
 
 export const TREE_FRAMES = ['treeBig', 'treeRound', 'treePine'] as const;
 
+/** 每个方向 4 帧行走：原地、迈右腿、原地、迈左腿。 */
+export const WALK_FRAMES = 4;
+
 export function playerTextureKey(facing: Facing, frame: number): string {
   return `player-${facing}-${frame}`;
 }

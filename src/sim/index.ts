@@ -67,5 +67,7 @@ export * from './newspaper';
 export * from './porch';
 export * from './commitments';
 export * from './defense';
+export * from './townlog';
+export * from './spontaneous';
 export * from './story';
 export * from './storyData';

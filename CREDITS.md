@@ -10,7 +10,7 @@
 | 文件 | 素材 | 作者 | 来源 URL | 许可 | 修改说明 |
 | --- | --- | --- | --- | --- | --- |
 | public/assets/tiles.png | Kenney Tiny Town 1.1 + Tiny Farm 1.0 | Kenney (kenney.nl) | https://kenney.nl/assets/tiny-town · https://kenney.nl/assets/tiny-farm | CC0-1.0 | 从 132 个 tile 中挑选 60 个，重命名为语义帧并合成 16 列图集 |
-| public/assets/characters.png | Kenney Tiny Farm tile_0108 | Kenney (kenney.nl) | https://kenney.nl/assets/tiny-farm | CC0-1.0 | 保留轮廓与比例；按角色替换衣色，补背面/侧面与 2 帧行走，统一 16×24 帧 |
+| public/assets/characters.png | Kenney Tiny Farm tile_0108 | Kenney (kenney.nl) | https://kenney.nl/assets/tiny-farm | CC0-1.0 | 保留轮廓与比例；按角色替换衣色，补背面/侧面与 4 帧行走，统一 16×24 帧 |
 | public/assets/atlas.json | 本项目脚本 tools/ingest-assets.mjs 生成 | — | 仓库内 | CC0-1.0 | 由入库脚本生成 |
 | public/assets/audio/hoe.ogg | RPG Audio · handleSmallLeather.ogg | Kenney (kenney.nl) | https://kenney.nl/assets/rpg-audio | CC0-1.0 | 重命名为 hoe.ogg，未改内容；用途：锄地 |
 | public/assets/audio/water.ogg | Interface Sounds · drop_002.ogg | Kenney (kenney.nl) | https://kenney.nl/assets/interface-sounds | CC0-1.0 | 重命名为 water.ogg，未改内容；用途：浇水 |
