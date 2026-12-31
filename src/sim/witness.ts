@@ -101,3 +101,53 @@ export function observedRumorInput(input: ObservedRumorInput): CreateRumorInput 
 export function buildObservedRumor(input: ObservedRumorInput) {
   return createRumor(observedRumorInput(input));
 }
+
+export interface ObserverPoint extends SightPoint {
+  id: string;
+}
+
+/** 视野内、且视线不被挡住的所有居民。 */
+export function observersOf(
+  observers: readonly ObserverPoint[],
+  target: SightPoint,
+  minutes: number,
+  blocked: BlockedFn,
+): string[] {
+  const out: string[] = [];
+  for (const observer of observers) {
+    if (!canObserve(observer, target, minutes, blocked)) continue;
+    out.push(observer.id);
+  }
+  return out;
+}
+
+/** M03 玩家行为的条目表：每条行为对应一句 observed 措辞。 */
+export const PLAYER_ACTIONS = {
+  ship: { kind: 'ship', claim: '农场主出货出了一大车', valence: 0 },
+  gift: { kind: 'gift', claim: '农场主提着一份礼往别人家去了', valence: 1 },
+  wander: { kind: 'wander', claim: '农场主半夜还在镇上晃', valence: -1 },
+  chop: { kind: 'chop', claim: '农场主把镇边的树砍了', valence: 0 },
+  linger: { kind: 'linger', claim: '农场主在别人家门口站了半天', valence: -1 },
+} as const;
+
+export type PlayerActionKind = keyof typeof PLAYER_ACTIONS;
+
+/** 一次玩家行为被多个目击者看到时，每个目击者各生成一条 observed 流言。 */
+export function observedRumorsFor(
+  day: number,
+  witnesses: readonly string[],
+  kind: PlayerActionKind,
+  detail: CreateRumorInput['detail'] = {},
+) {
+  const action = PLAYER_ACTIONS[kind];
+  return witnesses.map((witnessId) =>
+    buildObservedRumor({
+      day,
+      witnessId,
+      kind: action.kind,
+      claim: action.claim,
+      valence: action.valence,
+      detail,
+    }),
+  );
+}

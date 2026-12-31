@@ -8,12 +8,16 @@ import { WINDOW_STATES } from '../sim/lights';
 import { DIALOG_OPTION_COUNT, DIALOG_OPTIONS, optionResponse } from '../ui/dialogueData';
 import { itemName, SHOP_SEEDS, type SimBridge } from '../ui/simBridge';
 import { bumpUi, closePanel, showToast, uiState } from '../ui/uiState';
+import { copyShareCard, downloadShareCard } from '../ui/shareCard';
+import { boardQuestionLabel, boardRows } from '../sim/board';
 
 export type PanelAction = 'up' | 'down' | 'confirm' | 'cancel' | 'backpack';
 
 export const SHOP_ROW_COUNT = SHOP_SEEDS.length + 1;
 export const BOARD_ROW_COUNT = 3;
 export const SLOT_ROW_COUNT = 3;
+export const NEWSPAPER_ROW_COUNT = 3;
+export const PORCH_ROW_COUNT = 2;
 
 /** 对话选项：委托人身上有进行中的委托时多一行「交付委托」。 */
 export function dialogOptions(bridge: SimBridge, npcId: string): string[] {
@@ -46,6 +50,16 @@ export function panelRowCount(panel: string, bridge?: SimBridge): number {
       return VIGIL_WORDS.length;
     case 'record':
       return RECORD_IDS.length + 1;
+    case 'testimony': {
+      if (!bridge) return 1;
+      return boardRows(bridge.state.board).length + bridge.boardQuestions().length + 1;
+    }
+    case 'newspaper':
+      return NEWSPAPER_ROW_COUNT;
+    case 'porch':
+      return PORCH_ROW_COUNT;
+    case 'offline':
+      return 1;
     default:
       return 1;
   }
@@ -85,6 +99,46 @@ export function recordRowText(index: number, bridge: SimBridge): string {
   const collected = bridge.collectedRecords().includes(id);
   const current = bridge.currentRecord().id === id;
   return `${bridge.records()[index].name} · ${collected ? '已收藏' : '未收藏'}${current ? ' · 正在放' : ''}`;
+}
+
+/** 口供板行文案：卡片在前，问号在后，最后一行关闭。 */
+export function testimonyRowText(index: number, bridge: SimBridge): string {
+  const cards = boardRows(bridge.state.board);
+  if (index < cards.length) {
+    const row = cards[index];
+    const pinned = row.card.pinnedTo ?? '未钉';
+    const action = row.card.delivered
+      ? '已交付'
+      : row.card.status === 'verified'
+        ? row.card.pinnedTo
+          ? '空格 交付'
+          : '空格 钉到居民名下'
+        : row.card.pinnedTo
+          ? '空格 验证'
+          : '空格 钉到来源居民名下';
+    const versions = row.card.versions.length > 1 ? `（${row.card.versions.length} 个版本）` : '';
+    return `${pinned} · ${row.label.split(' · ')[1] ?? row.card.claim}${versions} · ${action}`;
+  }
+  const questionIndex = index - cards.length;
+  const questions = bridge.boardQuestions();
+  if (questionIndex < questions.length) return boardQuestionLabel(questions[questionIndex]);
+  return '关闭';
+}
+
+export function newspaperRowText(index: number, bridge: SimBridge): string {
+  const page = bridge.newspaper();
+  if (!page) return index === 2 ? '关闭' : `第 ${index === 0 ? '复制' : '下载'}（还没有镇报，睡一觉就有了）`;
+  if (index === 0) return `复制分享卡：${page.title}`;
+  if (index === 1) return `下载 PNG：${page.title}`;
+  return '关闭';
+}
+
+export function offlineRowText(bridge: SimBridge): string {
+  return bridge.state.offline.lines[0] ?? '回来就好。';
+}
+
+export function porchRowText(index: number): string {
+  return index === 0 ? '听他说（拿一条流言和一张旧乐谱）' : '不听（门外留下一张纸片）';
 }
 
 function confirmCraft(bridge: SimBridge, now: number): void {
@@ -155,6 +209,65 @@ function confirmRecord(bridge: SimBridge, now: number): void {
   }
   const result = bridge.switchRecord(id);
   showToast(result.message, now);
+}
+
+function confirmTestimony(bridge: SimBridge, now: number): void {
+  const cards = boardRows(bridge.state.board);
+  if (uiState.cursor < cards.length) {
+    const card = cards[uiState.cursor].card;
+    if (card.delivered) {
+      showToast('这张卡片已经交付过了', now);
+      return;
+    }
+    if (card.status === 'verified' && card.pinnedTo) {
+      showToast(bridge.deliverBoardCard(card.id).message, now);
+      return;
+    }
+    if (!card.pinnedTo) {
+      showToast(bridge.pinBoardCard(card.id, card.sourceNpc).message, now);
+      return;
+    }
+    showToast(bridge.verifyBoardCard(card.id, card.pinnedTo).message, now);
+    return;
+  }
+  const question = bridge.boardQuestions()[uiState.cursor - cards.length];
+  if (question) {
+    showToast(bridge.askBoardQuestion(question.id).message, now);
+    return;
+  }
+  closePanel();
+}
+
+function confirmNewspaper(bridge: SimBridge, now: number): void {
+  const page = bridge.newspaper();
+  if (uiState.cursor === 2 || !page) {
+    closePanel();
+    return;
+  }
+  if (uiState.cursor === 0) {
+    void copyShareCard(page).then((copied) => {
+      showToast(copied ? '镇报已复制到剪贴板' : '复制失败，可以改用下载 PNG', now);
+    });
+    return;
+  }
+  const saved = downloadShareCard(page);
+  showToast(saved ? '镇报已保存为 PNG' : '这台设备存不了图片', now);
+}
+
+function confirmOffline(bridge: SimBridge, now: number): void {
+  bridge.acknowledgeOffline();
+  showToast('回来就好。', now);
+  closePanel();
+}
+
+function confirmPorch(bridge: SimBridge, now: number): void {
+  const result = uiState.cursor === 0 ? bridge.porchListen() : bridge.porchIgnore();
+  showToast(result.message, now);
+  if (result.ok) {
+    const slip = bridge.porchSlip();
+    if (slip) showToast(slip.text, now);
+    closePanel();
+  }
 }
 
 function moveCursor(delta: number, bridge?: SimBridge): void {
@@ -358,6 +471,24 @@ export function handlePanelKey(
       if (action === 'up') moveCursor(-1, bridge);
       else if (action === 'down') moveCursor(1, bridge);
       else if (action === 'confirm') confirmRecord(bridge, now);
+      break;
+    case 'testimony':
+      if (action === 'up') moveCursor(-1, bridge);
+      else if (action === 'down') moveCursor(1, bridge);
+      else if (action === 'confirm') confirmTestimony(bridge, now);
+      break;
+    case 'newspaper':
+      if (action === 'up') moveCursor(-1, bridge);
+      else if (action === 'down') moveCursor(1, bridge);
+      else if (action === 'confirm') confirmNewspaper(bridge, now);
+      break;
+    case 'offline':
+      if (action === 'confirm') confirmOffline(bridge, now);
+      break;
+    case 'porch':
+      if (action === 'up') moveCursor(-1, bridge);
+      else if (action === 'down') moveCursor(1, bridge);
+      else if (action === 'confirm') confirmPorch(bridge, now);
       break;
     case 'backpack':
     case 'help':

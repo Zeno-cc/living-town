@@ -2,7 +2,6 @@
 // 夏至河灯（三音动机接续）、秋分丰收宴（按流言配席）、冬至守夜（chronicle 与 3 词回应）。
 
 import { CROP_IDS } from './constants';
-import { createRng, deriveSeed } from './rng';
 import type { ChronicleEntry } from './npc';
 import type { GameState, Rumor } from './state';
 
@@ -212,29 +211,23 @@ export const VIGIL_WORDS = [
 
 export const VIGIL_PICK = 3;
 
-const ANCHORS = [
-  '第一次赶集',
-  '河灯那晚',
-  '那场雨',
-  '丰收宴的座位',
-  '冬天第一场霜',
-  '那封错投的信',
-  '酒馆靠窗那桌',
-  '广场上的灯',
-];
+import { chronicleAnchor } from './chronicle';
+import { createRng, deriveSeed } from './rng';
 
-export function chronicleAnchor(seed: number, npcId: string, day: number): string {
-  const rng = createRng(deriveSeed(seed, `chronicle:${npcId}:${day}`), 'chronicle');
-  return rng.pick(ANCHORS);
-}
+export { chronicleAnchor };
 
 export interface VigilEntry {
   npcId: string;
   entry: ChronicleEntry;
 }
 
-/** 为每位居民压一条 chronicle：钉选事件 + 高置信流言 + 锚点。 */
+/** 为每位居民压一条 chronicle：优先读真实 chronicle，否则按锚点 + 高置信流言现压。 */
 export function chronicleFor(state: GameState, npcId: string): ChronicleEntry {
+  const stored = state.memories[npcId]?.chronicle;
+  if (stored && stored.length > 0) {
+    const latest = stored[stored.length - 1];
+    return { ...latest, refs: latest.refs.slice() };
+  }
   const npc = state.npcs[npcId];
   const anchor = chronicleAnchor(state.seed, npcId, state.day);
   const rumor = state.rumors

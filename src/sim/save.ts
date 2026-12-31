@@ -13,18 +13,24 @@ import {
   STARTING_SEEDS,
   PLAYER_START,
 } from './constants';
+import { createBoard } from './board';
+import { createLetterBook } from './letters';
+import { emptyOffline } from './offline';
+import { createPorch } from './porch';
+import { emptyReputation } from './reputation';
 import type {
+  BoardCard,
   Facing,
   GameState,
   ItemStack,
   NpcState,
   QuestStatus,
   Rumor,
-  SaveV2,
+  SaveV3,
   TileState,
 } from './state';
 
-export const SAVE_VERSION = 2 as const;
+export const SAVE_VERSION = 3 as const;
 export const MAX_SAVE_BYTES = 256 * 1024;
 
 const FACINGS: readonly Facing[] = ['up', 'down', 'left', 'right'];
@@ -61,7 +67,7 @@ export function canonicalJson(value: unknown): string {
   return `{${parts.join(',')}}`;
 }
 
-export function computeChecksum(state: SaveV2): string {
+export function computeChecksum(state: SaveV3): string {
   const { checksum: _checksum, ...body } = state;
   return fnv1a(canonicalJson(body));
 }
@@ -262,15 +268,98 @@ export function validateSave(raw: unknown): ValidationIssue[] {
   if (typeof raw.checksum !== 'string' || !/^[0-9a-f]{8}$/.test(raw.checksum)) {
     push('checksum', 'checksum must be 8 lowercase hex characters');
   }
+  validateM2Fields(raw, push);
 
   return issues;
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function isMemoryBankState(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.episodic) &&
+    Array.isArray(value.pinned) &&
+    Array.isArray(value.reflections) &&
+    Array.isArray(value.chronicle) &&
+    isStringArray(value.pendingMention) &&
+    Array.isArray(value.eventLog)
+  );
+}
+
+function isBoardCard(value: unknown): value is BoardCard {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'string' &&
+    typeof value.rumorId === 'string' &&
+    typeof value.subject === 'string' &&
+    typeof value.claim === 'string' &&
+    (value.valence === -1 || value.valence === 0 || value.valence === 1) &&
+    isFiniteNumber(value.confidence) &&
+    isInteger(value.ttl) &&
+    (value.status === 'open' || value.status === 'verified' || value.status === 'stale')
+  );
+}
+
+function validateM2Fields(
+  raw: Record<string, unknown>,
+  push: (path: string, message: string) => void,
+): void {
+  if (!isRecord(raw.memories)) {
+    push('memories', 'memories must be an object');
+  } else {
+    for (const [id, bank] of Object.entries(raw.memories)) {
+      if (!isMemoryBankState(bank)) push(`memories.${id}`, 'invalid memory bank');
+    }
+  }
+  const board = raw.board;
+  if (!isRecord(board) || !Array.isArray(board.cards) || !Array.isArray(board.questions)) {
+    push('board', 'board must have cards and questions');
+  } else {
+    board.cards.forEach((card, index) => {
+      if (!isBoardCard(card)) push(`board.cards.${index}`, 'invalid board card');
+    });
+  }
+  const letters = raw.letters;
+  if (!isRecord(letters) || !Array.isArray(letters.letters)) {
+    push('letters', 'letters must be an object with letters');
+  }
+  const reputation = raw.reputation;
+  if (
+    !isRecord(reputation) ||
+    !isFiniteNumber(reputation.score) ||
+    !isFiniteNumber(reputation.gap) ||
+    typeof reputation.verdict !== 'string'
+  ) {
+    push('reputation', 'invalid reputation');
+  }
+  const offline = raw.offline;
+  if (!isRecord(offline) || !isInteger(offline.days) || !isStringArray(offline.lines)) {
+    push('offline', 'invalid offline log');
+  }
+  if (
+    raw.newspaper !== null &&
+    !(isRecord(raw.newspaper) && typeof raw.newspaper.title === 'string')
+  ) {
+    push('newspaper', 'newspaper must be null or an object');
+  }
+  const porch = raw.porch;
+  if (
+    !isRecord(porch) ||
+    typeof porch.resolved !== 'boolean' ||
+    typeof porch.slip !== 'boolean'
+  ) {
+    push('porch', 'invalid porch state');
+  }
 }
 
 export type Migration = (raw: Record<string, unknown>) => Record<string, unknown>;
 
 export const MIGRATIONS: Record<number, Migration> = {};
 
-export function migrateChain(raw: unknown): SaveV2 {
+export function migrateChain(raw: unknown): SaveV3 {
   if (!isRecord(raw)) {
     throw new SaveError('save is not an object');
   }
@@ -295,15 +384,15 @@ export function migrateChain(raw: unknown): SaveV2 {
     }
     version = nextVersion;
   }
-  return data as unknown as SaveV2;
+  return data as unknown as SaveV3;
 }
 
-export function serializeSave(state: SaveV2): string {
-  const body: SaveV2 = { ...state, checksum: computeChecksum(state) };
+export function serializeSave(state: SaveV3): string {
+  const body: SaveV3 = { ...state, checksum: computeChecksum(state) };
   return JSON.stringify(body);
 }
 
-export function parseSave(text: string): SaveV2 {
+export function parseSave(text: string): SaveV3 {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -326,8 +415,8 @@ export function parseSave(text: string): SaveV2 {
   return migrated;
 }
 
-export function createNewSave(seed: number, savedAt: number): SaveV2 {
-  const state: SaveV2 = {
+export function createNewSave(seed: number, savedAt: number): SaveV3 {
+  const state: SaveV3 = {
     version: SAVE_VERSION,
     seed,
     day: STARTING_DAY,
@@ -348,6 +437,13 @@ export function createNewSave(seed: number, savedAt: number): SaveV2 {
     lights: {},
     fund: { donations: {}, built: [] },
     records: [],
+    memories: {},
+    board: createBoard(),
+    letters: createLetterBook(),
+    reputation: emptyReputation(),
+    offline: emptyOffline(),
+    newspaper: null,
+    porch: createPorch(),
     savedAt,
     checksum: '',
   };

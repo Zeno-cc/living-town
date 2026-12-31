@@ -7,7 +7,7 @@ import {
   SaveError,
   type Migration,
 } from '../../sim/save';
-import type { SaveV1, SaveV2 } from '../../sim/state';
+import type { SaveV1, SaveV2, SaveV3 } from '../../sim/state';
 
 function clampMinutes(minutes: number): number {
   if (!Number.isFinite(minutes)) return DAY_START_MINUTES;
@@ -30,7 +30,7 @@ const migrateV0: Migration = (raw) => {
     inventory: bag,
     checksum: '',
   } as unknown as SaveV1;
-  candidate.checksum = computeChecksum(candidate as unknown as SaveV2);
+  candidate.checksum = computeChecksum(candidate as unknown as SaveV3);
   return candidate as unknown as Record<string, unknown>;
 };
 
@@ -46,6 +46,25 @@ const migrateV1ToV2: Migration = (raw) => {
     records: [],
     checksum: '',
   } as unknown as SaveV2;
+  candidate.checksum = computeChecksum(candidate as unknown as SaveV3);
+  return candidate as unknown as Record<string, unknown>;
+};
+
+// v2 → v3：M2 第二批新增口供板、错投的信、镇民评价、离线编年史、每日镇报、
+// 第一夜门廊访客与记忆槽位。旧档全部给空默认值。
+const migrateV2ToV3: Migration = (raw) => {
+  const candidate = {
+    ...raw,
+    version: 3,
+    memories: {},
+    board: { cards: [], questions: [] },
+    letters: { season: 0, day: 0, letters: [] },
+    reputation: { score: 0, truth: 0, gap: 0, verdict: '大家对你没什么话说。', day: 0 },
+    offline: { days: 0, lines: [], shown: true },
+    newspaper: null,
+    porch: { resolved: false, choice: null, slip: false, knocked: false },
+    checksum: '',
+  } as unknown as SaveV3;
   candidate.checksum = computeChecksum(candidate);
   return candidate as unknown as Record<string, unknown>;
 };
@@ -53,6 +72,7 @@ const migrateV1ToV2: Migration = (raw) => {
 export function registerMigrations(): void {
   MIGRATIONS[0] = migrateV0;
   MIGRATIONS[1] = migrateV1ToV2;
+  MIGRATIONS[2] = migrateV2ToV3;
 }
 
 registerMigrations();

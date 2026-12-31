@@ -94,5 +94,19 @@ export function syncDom(bridge: SimBridge, ui: UiState, extra: DomExtra): void {
   dataset.fundBuilt = bridge.fundBuilt().join(',');
   dataset.festivalKind = bridge.festivalKind() ?? 'none';
   dataset.lantern = bridge.lantern ? 'true' : 'false';
+  dataset.board = bridge.boardOpen() ? 'open' : 'closed';
+  dataset.boardCards = String(bridge.boardCardRows().length);
+  dataset.boardQuestions = String(bridge.boardQuestions().length);
+  dataset.chronicle = bridge
+    .chronicleAnchors()
+    .map((row) => `${row.npcId}:${row.anchor}`)
+    .join(',');
+  dataset.evaluation = bridge.evaluationLines().join('|');
+  dataset.reputation = bridge.state.reputation.verdict;
+  dataset.newspaper = bridge.newspaper()?.title ?? '';
+  dataset.offline = bridge.state.offline.shown ? 'shown' : 'pending';
+  dataset.porch = bridge.porchWaiting() ? 'waiting' : bridge.state.porch.choice ?? 'none';
+  dataset.porchSlip = bridge.porchSlip() ? 'yes' : 'no';
+  dataset.letters = String(bridge.pendingLetters().length);
   dataset.ready = 'true';
 }

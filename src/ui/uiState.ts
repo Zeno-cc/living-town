@@ -14,7 +14,11 @@ export type PanelId =
   | 'lantern'
   | 'feast'
   | 'vigil'
-  | 'record';
+  | 'record'
+  | 'testimony'
+  | 'newspaper'
+  | 'offline'
+  | 'porch';
 
 export interface DialogState {
   npcId: string;

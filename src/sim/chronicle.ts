@@ -150,6 +150,49 @@ export function chronicleMentionLine(entry: ChronicleEntry, eventText: string | 
   return `「${entry.anchor}那天——${eventText}，我还记得。」`;
 }
 
+export function chronicleMentionId(day: number): string {
+  return `chronicle:${day}`;
+}
+
+/** 第 29/57/85/113 天：给被挑中的 3 位居民排队一条「首次对话必提编年史」。 */
+export function scheduleChronicleMentions(
+  seed: number,
+  day: number,
+  npcIds: readonly string[],
+  banks: Record<string, MemoryBank>,
+): string[] {
+  if (!isChronicleDayAfter(day)) return [];
+  const chronicleDay = day - 1;
+  const speakers = mentionSpeakers(seed, day, npcIds);
+  for (const npcId of speakers) {
+    const bank = banks[npcId];
+    if (!bank || bank.chronicle.length === 0) continue;
+    const id = chronicleMentionId(chronicleDay);
+    if (!bank.pendingMention.includes(id)) bank.pendingMention.push(id);
+  }
+  return speakers;
+}
+
+export function pendingChronicleEntry(bank: MemoryBank): ChronicleEntry | undefined {
+  for (const id of bank.pendingMention) {
+    if (!id.startsWith('chronicle:')) continue;
+    const day = Number(id.slice('chronicle:'.length));
+    const entry = bank.chronicle.find((item) => item.day === day);
+    if (entry) return entry;
+  }
+  return undefined;
+}
+
+/** 首次对话提起编年史：出队并返回那一条。 */
+export function consumeChronicleMention(bank: MemoryBank): ChronicleEntry | undefined {
+  const entry = pendingChronicleEntry(bank);
+  if (!entry) return undefined;
+  const id = chronicleMentionId(entry.day);
+  const index = bank.pendingMention.indexOf(id);
+  if (index !== -1) bank.pendingMention.splice(index, 1);
+  return entry;
+}
+
 export function isChronicleDayAfter(day: number): boolean {
   return day > 1 && isChronicleDay(day - 1);
 }
