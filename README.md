@@ -26,6 +26,13 @@ npm run e2e           # Playwright boot 冒烟（需先 build）
 - `.devcontainer/` 让 Codespaces 用 2 核机器，免费额度 120 核时/月
 - 不在本地跑 `npm install`，依赖由云端环境与 CI 安装
 
+## 后端与部署
+
+- `api/`：Node 22 + Hono + SQLite 的 AI NPC 服务（`POST /session`、`POST /chat`、`GET /healthz`），见 `docs/API.md`
+- `infra/`：自托管 compose、nginx 模板、`deploy.sh` / `rollback.sh` / `backup.sh` 与部署手册，见 `infra/README.md`
+- `.github/workflows/deploy-api.yml`：`api/**` 或 `infra/**` 变更时测试、构建镜像并（配置 secrets 后）SSH 发布
+- 本地跑 API 单测：`npm run api:test`（需先在 `api/` 执行 `npm ci`）
+
 ## 目录
 
 ```
@@ -34,6 +41,8 @@ src/sim/            纯 TypeScript 模拟层（无 Phaser、无 Date.now、无 M
 tests/              vitest 单测
 e2e/                Playwright 冒烟
 tools/              包体预算与素材登记检查
+api/                AI NPC 后端服务（Node 22 + Hono + SQLite）
+infra/              自托管部署物（compose / nginx / 脚本）
 public/assets/      游戏素材（登记在 ASSETS.md）
 ASSETS.md           素材登记表
 CREDITS.md          素材署名与许可

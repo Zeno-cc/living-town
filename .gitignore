@@ -8,3 +8,10 @@ test-results/
 .env
 .env.*
 !.env.example
+api/data/
+api/.env*
+!api/.env.example
+infra/data/
+infra/.env
+infra/.image_tag
+infra/.image_tag.prev

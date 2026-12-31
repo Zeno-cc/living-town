@@ -1,0 +1,37 @@
+name: living-town
+
+services:
+  api:
+    image: ghcr.io/zeno-cc/living-town-api:${IMAGE_TAG:?IMAGE_TAG is required}
+    container_name: living-town-api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_OPTIONS: --max-old-space-size=160 --experimental-sqlite
+      PORT: "8787"
+      DB_PATH: /data/api.sqlite
+    networks: [edge]
+    volumes:
+      - ./data:/data
+    mem_limit: 256m
+    cpus: 0.5
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  edge:
+    external: true
