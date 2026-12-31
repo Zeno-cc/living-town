@@ -1,12 +1,8 @@
 // 面板（背包 / 对话 / 告示板 / 商店 / 帮助）的键盘逻辑。纯函数式操作 uiState 与 SimBridge。
 
 import { CROPS } from '../sim/constants';
-import {
-  DIALOG_OPTION_COUNT,
-  npcName,
-  optionResponse,
-} from '../ui/dialogueData';
-import { SHOP_SEEDS, type SimBridge } from '../ui/simBridge';
+import { DIALOG_OPTION_COUNT, DIALOG_OPTIONS, optionResponse } from '../ui/dialogueData';
+import { itemName, SHOP_SEEDS, type SimBridge } from '../ui/simBridge';
 import { bumpUi, closePanel, showToast, uiState } from '../ui/uiState';
 
 export type PanelAction = 'up' | 'down' | 'confirm' | 'cancel' | 'backpack';
@@ -14,10 +10,19 @@ export type PanelAction = 'up' | 'down' | 'confirm' | 'cancel' | 'backpack';
 export const SHOP_ROW_COUNT = SHOP_SEEDS.length + 1;
 export const BOARD_ROW_COUNT = 2;
 
-export function panelRowCount(panel: string): number {
+/** 对话选项：委托人身上有进行中的委托时多一行「交付委托」。 */
+export function dialogOptions(bridge: SimBridge, npcId: string): string[] {
+  const options: string[] = [...DIALOG_OPTIONS];
+  if (bridge.questForGiver(npcId)) options.splice(2, 0, '交付委托');
+  return options;
+}
+
+export function panelRowCount(panel: string, bridge?: SimBridge): number {
   switch (panel) {
-    case 'dialog':
-      return DIALOG_OPTION_COUNT;
+    case 'dialog': {
+      const npcId = uiState.dialog?.npcId;
+      return bridge && npcId ? dialogOptions(bridge, npcId).length : DIALOG_OPTION_COUNT;
+    }
     case 'shop':
       return SHOP_ROW_COUNT;
     case 'board':
@@ -27,10 +32,22 @@ export function panelRowCount(panel: string): number {
   }
 }
 
-function moveCursor(delta: number): void {
-  const count = panelRowCount(uiState.panel);
+function moveCursor(delta: number, bridge?: SimBridge): void {
+  const count = panelRowCount(uiState.panel, bridge);
   uiState.cursor = (uiState.cursor + delta + count) % count;
   bumpUi();
+}
+
+/** 告示板行文案：接取 → 进行中 → 可交付 → 已完成。 */
+export function boardRowText(index: number, bridge: SimBridge): string {
+  if (index !== 0) return '关闭';
+  const info = bridge.boardQuestInfo();
+  if (info.status === 'done') return '已完成';
+  const progress = `${itemName(info.item)} ${Math.min(info.have, info.count)}/${info.count}`;
+  if (info.status === 'active') {
+    return info.canTurnIn ? `交付委托（${progress}）` : `进行中（${progress}）`;
+  }
+  return `接取委托：${info.title}`;
 }
 
 function confirmDialog(bridge: SimBridge, now: number): void {
@@ -50,35 +67,46 @@ function confirmDialog(bridge: SimBridge, now: number): void {
     return;
   }
   const cursor = uiState.cursor;
-  if (cursor === DIALOG_OPTION_COUNT - 1) {
+  const labels = dialogOptions(bridge, dialog.npcId);
+  const label = labels[cursor] ?? '';
+  if (label === '自由输入…') {
     uiState.inputMode = true;
     uiState.inputText = '';
     bumpUi();
     return;
   }
-  if (cursor === 2) {
+  if (label === '先走了') {
     closePanel();
     return;
   }
-  if (cursor === 0) {
-    const rumor = bridge.rumors()[0];
-    dialog.line = rumor
-      ? bridge.npcLine(dialog.npcId, 'inform', {
-          rumor: {
-            subject: rumor.subject,
-            claim: rumor.claim,
-            confidence: rumor.confidence,
-          },
-        })
-      : optionResponse(dialog.npcId, cursor, bridge.state);
-  } else {
-    dialog.line = optionResponse(dialog.npcId, cursor, bridge.state);
+  if (label === '交付委托') {
+    const result = bridge.turnInFromGiver(dialog.npcId);
+    dialog.line = result.message;
+    showToast(result.message, now);
+    uiState.cursor = 0;
+    bumpUi();
+    return;
   }
+  if (label === '送点东西') {
+    const result = bridge.giveGiftFromDialog(dialog.npcId);
+    dialog.line = result.message;
+    showToast(result.message, now);
+    uiState.cursor = 0;
+    bumpUi();
+    return;
+  }
+  const rumor = bridge.rumors()[0];
+  dialog.line = rumor
+    ? bridge.npcLine(dialog.npcId, 'inform', {
+        rumor: {
+          subject: rumor.subject,
+          claim: rumor.claim,
+          confidence: rumor.confidence,
+        },
+      })
+    : optionResponse(dialog.npcId, 0, bridge.state);
   uiState.cursor = 0;
   bumpUi();
-  if (cursor === 1) {
-    showToast(`${npcName(dialog.npcId)}收下了礼物（占位）`, now);
-  }
 }
 
 function confirmShop(bridge: SimBridge, now: number): void {
@@ -97,7 +125,15 @@ function confirmBoard(bridge: SimBridge, now: number): void {
     closePanel();
     return;
   }
-  const result = bridge.acceptBoardQuest('board_1');
+  const info = bridge.boardQuestInfo();
+  if (info.status === 'done') {
+    showToast('这条委托已经完成了', now);
+    return;
+  }
+  const result =
+    info.status === 'active'
+      ? bridge.turnInBoardQuest('board_1')
+      : bridge.acceptBoardQuest('board_1');
   showToast(result.message, now);
 }
 
@@ -123,18 +159,18 @@ export function handlePanelKey(
   }
   switch (uiState.panel) {
     case 'dialog':
-      if (action === 'up') moveCursor(-1);
-      else if (action === 'down') moveCursor(1);
+      if (action === 'up') moveCursor(-1, bridge);
+      else if (action === 'down') moveCursor(1, bridge);
       else if (action === 'confirm') confirmDialog(bridge, now);
       break;
     case 'shop':
-      if (action === 'up') moveCursor(-1);
-      else if (action === 'down') moveCursor(1);
+      if (action === 'up') moveCursor(-1, bridge);
+      else if (action === 'down') moveCursor(1, bridge);
       else if (action === 'confirm') confirmShop(bridge, now);
       break;
     case 'board':
-      if (action === 'up') moveCursor(-1);
-      else if (action === 'down') moveCursor(1);
+      if (action === 'up') moveCursor(-1, bridge);
+      else if (action === 'down') moveCursor(1, bridge);
       else if (action === 'confirm') confirmBoard(bridge, now);
       break;
     case 'backpack':

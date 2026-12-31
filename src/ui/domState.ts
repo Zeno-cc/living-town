@@ -42,7 +42,14 @@ export function syncDom(bridge: SimBridge, ui: UiState, extra: DomExtra): void {
   }
   dataset.crops = String(crops);
   dataset.watered = String(watered);
-  dataset.quest = bridge.boardQuestInfo().status;
+  const quest = bridge.boardQuestInfo();
+  dataset.quest = quest.status;
+  dataset.questHave = String(quest.have);
+  dataset.questCanTurnIn = quest.canTurnIn ? 'true' : 'false';
+  for (const [id, npc] of Object.entries(s.npcs)) {
+    const cap = `${id.charAt(0).toUpperCase()}${id.slice(1)}`;
+    dataset[`hearts${cap}`] = String(npc.hearts);
+  }
   if (extra.npcs) {
     for (const [id, pos] of Object.entries(extra.npcs)) {
       const cap = `${id.charAt(0).toUpperCase()}${id.slice(1)}`;

@@ -1,9 +1,9 @@
 import Phaser from 'phaser';
 import { CROPS, MAX_ENERGY, SEASON_NAMES, seasonOfDay } from '../sim/constants';
 import type { CropId } from '../sim/state';
-import { SHOP_ROW_COUNT, shopRowText } from '../input/panelKeys';
+import { boardRowText, dialogOptions, SHOP_ROW_COUNT, shopRowText } from '../input/panelKeys';
 import { PALETTE, hex } from '../render/palette';
-import { DIALOG_OPTIONS, npcName, npcTitle } from '../ui/dialogueData';
+import { npcName, npcTitle } from '../ui/dialogueData';
 import { isCropItem, isSeedItem, type SimBridge } from '../ui/simBridge';
 import { uiState } from '../ui/uiState';
 
@@ -239,12 +239,13 @@ export class UIScene extends Phaser.Scene {
     this.addPanelText(22, 152, `${npcName(dialog.npcId)}  ·  ${npcTitle(dialog.npcId)}`, { fontStyle: 'bold' });
     this.addPanelText(22, 165, dialog.line, { wordWrap: { width: 438 } });
     const startY = 196;
-    for (let i = 0; i < DIALOG_OPTIONS.length; i += 1) {
+    const options = dialogOptions(this.bridge, dialog.npcId);
+    for (let i = 0; i < options.length; i += 1) {
       const y = startY + i * 14;
       const active = uiState.cursor === i;
       this.rowHighlight(16, y - 2, 448, active);
-      let label: string = DIALOG_OPTIONS[i];
-      if (i === DIALOG_OPTIONS.length - 1 && uiState.inputMode) {
+      let label: string = options[i];
+      if (i === options.length - 1 && uiState.inputMode) {
         label = `自由输入：${uiState.inputText}_`;
       }
       this.addPanelText(22, y, `${active ? '▶ ' : '  '}${label}`, { fontSize: '8px' });
@@ -298,12 +299,20 @@ export class UIScene extends Phaser.Scene {
 
   private drawBoard(): void {
     this.panelBox(96, 44, 288, 176);
+    const info = this.bridge.boardQuestInfo();
     this.addPanelText(108, 52, '告示板', { fontStyle: 'bold' });
-    this.addPanelText(108, 68, '委托：给酒馆送 2 个防风草', { fontSize: '8px' });
-    this.addPanelText(108, 82, '奖励：80 金币', { fontSize: '8px' });
-    const accepted = Boolean(this.bridge.state.flags['quest_board_1']);
-    this.addPanelText(108, 98, `状态：${accepted ? '进行中' : '未接取'}`, { fontSize: '8px', color: '#7a4a3a' });
-    const rows = ['接取委托', '关闭'];
+    this.addPanelText(108, 68, `委托：${info.title}`, { fontSize: '8px' });
+    this.addPanelText(108, 82, `奖励：${info.rewardGold} 金币`, { fontSize: '8px' });
+    const statusText =
+      info.status === 'done'
+        ? '已完成'
+        : info.status === 'active'
+          ? info.canTurnIn
+            ? '可交付'
+            : '进行中'
+          : '未接取';
+    this.addPanelText(108, 98, `状态：${statusText}`, { fontSize: '8px', color: '#7a4a3a' });
+    const rows = [0, 1].map((i) => boardRowText(i, this.bridge));
     for (let i = 0; i < rows.length; i += 1) {
       const y = 126 + i * 18;
       const active = uiState.cursor === i;

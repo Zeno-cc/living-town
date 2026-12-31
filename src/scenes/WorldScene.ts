@@ -14,8 +14,10 @@ import {
   buildWorldMap,
   effectiveKindAt,
   inBounds,
-  isSolidTile,
+  isSolidAt,
+  mapIndex,
   projectSchedulePosition,
+  stateTileKey,
   TILE,
   WORLD_PX,
   type Interactable,
@@ -49,9 +51,18 @@ export class WorldScene extends Phaser.Scene {
   private map!: WorldMapData;
   private keys!: KeyMap;
   private player!: Phaser.GameObjects.Image;
+  private groundG!: Phaser.GameObjects.Graphics;
   private waterG!: Phaser.GameObjects.Graphics;
   private cropG!: Phaser.GameObjects.Graphics;
+  private dropsG!: Phaser.GameObjects.Graphics;
   private targetG!: Phaser.GameObjects.Graphics;
+  private treeSprites = new Map<number, Phaser.GameObjects.Image>();
+  private npcSprites: Record<
+    string,
+    { sprite: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text }
+  > = {};
+  private npcPositions: Record<string, { x: number; y: number }> = {};
+  private lastVersion = -1;
   private nightOverlay!: Phaser.GameObjects.Rectangle;
   private promptText!: Phaser.GameObjects.Text;
 
@@ -77,16 +88,17 @@ export class WorldScene extends Phaser.Scene {
     this.registry.set('bridge', this.bridge);
     resetUiState();
 
-    // 地面与建筑（静态，一次画完）
-    const ground = this.add.graphics().setDepth(0);
-    drawGround(ground, this.map);
+    // 地面与建筑（砍树/清石后按存档覆盖重画）
+    this.groundG = this.add.graphics().setDepth(0);
+    drawGround(this.groundG, this.map, this.bridge.state);
 
     // 树（带 y 排序深度）
     for (const tree of this.map.trees) {
-      this.add
+      const sprite = this.add
         .image(tree.x * TILE + 8, tree.y * TILE + 16, TREE_TEXTURE)
         .setOrigin(0.5, 1)
         .setDepth(tree.y * TILE + 15);
+      this.treeSprites.set(mapIndex(tree.x, tree.y), sprite);
     }
 
     // 建筑招牌
@@ -105,6 +117,7 @@ export class WorldScene extends Phaser.Scene {
 
     this.waterG = this.add.graphics().setDepth(1);
     this.cropG = this.add.graphics().setDepth(5);
+    this.dropsG = this.add.graphics().setDepth(5);
     this.targetG = this.add.graphics().setDepth(6);
 
     // 玩家
@@ -116,13 +129,13 @@ export class WorldScene extends Phaser.Scene {
       .setOrigin(0.5, 1)
       .setDepth(this.py);
 
-    // NPC 占位
+    // NPC：初始放在地图标记点，随后按日程投影更新
     for (const npc of this.map.npcs) {
-      this.add
+      const sprite = this.add
         .image(npc.x * TILE + TILE / 2, npc.y * TILE + TILE - 1, `${NPC_TEXTURE_PREFIX}-${npc.id}`)
         .setOrigin(0.5, 1)
         .setDepth(npc.y * TILE + TILE - 1);
-      this.add
+      const label = this.add
         .text(npc.x * TILE + 8, npc.y * TILE - 2, npc.name, {
           fontFamily: 'monospace',
           fontSize: '8px',
@@ -132,7 +145,10 @@ export class WorldScene extends Phaser.Scene {
         })
         .setOrigin(0.5, 1)
         .setDepth(30);
+      this.npcSprites[npc.id] = { sprite, label };
+      this.npcPositions[npc.id] = { x: npc.x, y: npc.y };
     }
+    this.updateNpcs();
 
     // 相机
     const camera = this.cameras.main;
@@ -212,11 +228,16 @@ export class WorldScene extends Phaser.Scene {
     // UI 场景
     this.scene.launch('UI');
 
+    this.lastVersion = this.bridge.version;
     this.syncDom();
   }
 
   update(_time: number, delta: number): void {
     const safeDelta = Math.min(delta, 100);
+    if (this.bridge.version !== this.lastVersion) {
+      this.lastVersion = this.bridge.version;
+      this.refreshWorld();
+    }
 
     if (uiState.panel === 'none') {
       const rolled = this.bridge.tick(safeDelta).dayRolled;
@@ -232,6 +253,7 @@ export class WorldScene extends Phaser.Scene {
     }
 
     drawNightOverlay(this.nightOverlay, this.bridge.state.minutes);
+    this.updateNpcs();
     this.updateTarget();
     this.syncDom();
   }
@@ -299,7 +321,7 @@ export class WorldScene extends Phaser.Scene {
     const y1 = Math.floor(bottom / TILE);
     for (let ty = y0; ty <= y1; ty += 1) {
       for (let tx = x0; tx <= x1; tx += 1) {
-        if (isSolidTile(this.map, tx, ty)) return true;
+        if (isSolidAt(this.map, this.bridge.state, tx, ty)) return true;
       }
     }
     return false;
@@ -325,7 +347,31 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private npcAt(x: number, y: number): NpcPlacement | undefined {
-    return this.map.npcs.find((npc) => npc.x === x && npc.y === y);
+    return this.map.npcs.find((npc) => {
+      const pos = this.npcPositions[npc.id];
+      return pos && pos.x === x && pos.y === y;
+    });
+  }
+
+  /** 按 sim 日程把 NPC 投影到 v0 地图并更新精灵位置。 */
+  private updateNpcs(): void {
+    const state = this.bridge.state;
+    for (const npc of this.map.npcs) {
+      const sched = this.bridge.npcPosition(npc.id);
+      if (!sched) continue;
+      const spot = projectSchedulePosition(sched.place, sched.x, sched.y);
+      const cur = this.npcPositions[npc.id];
+      if (cur && cur.x === spot.x && cur.y === spot.y) continue;
+      this.npcPositions[npc.id] = { x: spot.x, y: spot.y };
+      const entry = this.npcSprites[npc.id];
+      if (!entry) continue;
+      entry.sprite
+        .setPosition(spot.x * TILE + TILE / 2, spot.y * TILE + TILE - 1)
+        .setDepth(spot.y * TILE + TILE - 1);
+      entry.label
+        .setPosition(spot.x * TILE + 8, spot.y * TILE - 2)
+        .setDepth(30);
+    }
   }
 
   private promptFor(x: number, y: number): string | null {
@@ -337,7 +383,11 @@ export class WorldScene extends Phaser.Scene {
     if (tile.tilled && !tile.watered) return '[E] 浇水';
     if (tile.crop) return '[空格] 收获';
     if (tile.tilled && !tile.crop) return '[空格] 播种';
-    if (kindAt(this.map, x, y) === 'soil' && !tile.tilled) return '[空格] 锄地';
+    if (this.bridge.dropsAt(x, y).length > 0) return '[空格] 拾取';
+    const kind = effectiveKindAt(this.map, this.bridge.state, x, y);
+    if (kind === 'tree') return '[空格] 砍树';
+    if (kind === 'stone') return '[空格] 清石头';
+    if (kind === 'soil' && !tile.tilled) return '[空格] 锄地';
     return null;
   }
 
@@ -365,13 +415,27 @@ export class WorldScene extends Phaser.Scene {
 
   private redrawCrops(): void {
     drawCropsLayer(this.cropG, this.bridge);
+    drawDropsLayer(this.dropsG, this.bridge);
     this.lastTargetKey = -1;
+  }
+
+  /** 存档覆盖变化后重画地面、树、作物、掉落。 */
+  private refreshWorld(): void {
+    drawGround(this.groundG, this.map, this.bridge.state);
+    for (const [index, sprite] of this.treeSprites) {
+      const y = Math.floor(index / this.map.size);
+      const x = index - y * this.map.size;
+      const tile = this.bridge.state.tiles[stateTileKey(x, y)];
+      sprite.setVisible(tile?.kind !== 'grass');
+    }
+    this.redrawCrops();
   }
 
   private syncDom(): void {
     syncDom(this.bridge, uiState, {
       playerX: Math.round(this.px),
       playerY: Math.round(this.py),
+      npcs: this.npcPositions,
     });
   }
 
@@ -416,7 +480,7 @@ export class WorldScene extends Phaser.Scene {
 
   private doSpaceAction(): void {
     const { x, y } = this.targetTile();
-    const kind = kindAt(this.map, x, y);
+    const kind = effectiveKindAt(this.map, this.bridge.state, x, y);
     const result = this.bridge.spaceAction(x, y, kind);
     showToast(result.message, this.time.now);
     this.redrawCrops();

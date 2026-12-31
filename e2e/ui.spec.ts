@@ -105,13 +105,18 @@ test('backpack and help panels toggle with keyboard', async ({ page }) => {
 });
 
 test('dialog with resident opens and closes via E and Escape', async ({ page }) => {
+  test.setTimeout(90_000);
   await page.goto('/');
   await waitReady(page);
 
-  // 阿岚站在第 18 列第 42 行；走到她正下方
-  await walkTo(page, 232, 826);
-  await walkTo(page, 232, 700);
-  await walkTo(page, 296, 700);
+  // 阿岚按日程在家（阿岚家，西岸 x10 y28）；沿 BFS 航点走到她正下方
+  await walkTo(page, 232, 828);
+  await walkTo(page, 232, 684);
+  await walkTo(page, 216, 684);
+  await walkTo(page, 216, 508);
+  await walkTo(page, 200, 508);
+  await walkTo(page, 200, 476);
+  await walkTo(page, 168, 476);
   await hold(page, 'ArrowUp', 60);
   await hold(page, 'KeyE', 80);
   await page.waitForTimeout(100);

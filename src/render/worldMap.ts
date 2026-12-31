@@ -68,6 +68,21 @@ export function isSolidTile(map: WorldMapData, x: number, y: number): boolean {
   return map.solid[mapIndex(x, y)] === 1;
 }
 
+/** 带存档覆盖的碰撞判定：砍掉的树、清掉的石头不再阻挡。 */
+export function isSolidAt(
+  map: WorldMapData,
+  state: { tiles: Record<number, { kind?: TileKind }> } | null,
+  x: number,
+  y: number,
+): boolean {
+  if (!inBounds(x, y)) return true;
+  const base = map.tiles[mapIndex(x, y)];
+  if ((base === 'tree' || base === 'stone') && state?.tiles?.[stateTileKey(x, y)]?.kind === 'grass') {
+    return false;
+  }
+  return map.solid[mapIndex(x, y)] === 1;
+}
+
 /** sim 存档里 tiles 的 key：y * MAP_W + x（与 state.ts 契约一致）。 */
 export function stateTileKey(x: number, y: number): number {
   return y * MAP_W + x;

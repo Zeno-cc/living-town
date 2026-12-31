@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CROPS, DAY_END_MINUTES, MAX_ENERGY } from '../../src/sim/constants';
+import { CROPS, DAY_END_MINUTES, ENERGY_COST, GIFT, MAX_ENERGY } from '../../src/sim/constants';
 import { SAVE_KEY, SimBridge, stageFor, tutorialStepOf, type StorageLike } from '../../src/ui/simBridge';
 
 function makeBridge(seed = 42): SimBridge {
@@ -107,6 +107,7 @@ describe('SimBridge 耕种循环', () => {
 describe('SimBridge 种子与经济', () => {
   it('1/2 切换种子并在缺货时失败', () => {
     const bridge = makeBridge();
+    bridge.state.minutes = 10 * 60;
     expect(bridge.selectSeedSlot(0).ok).toBe(true);
     expect(bridge.selectedSeed).toBe('parsnip');
     expect(bridge.selectSeedSlot(1).ok).toBe(false);
@@ -117,6 +118,7 @@ describe('SimBridge 种子与经济', () => {
 
   it('买种子扣金币，钱不够失败', () => {
     const bridge = makeBridge();
+    bridge.state.minutes = 10 * 60;
     const gold = bridge.state.gold;
     expect(bridge.buySeed('parsnip').ok).toBe(true);
     expect(bridge.state.gold).toBe(gold - CROPS.parsnip.seedPrice);
@@ -174,6 +176,7 @@ describe('SimBridge 存档', () => {
     const storage = memoryStorage();
     const bridge = SimBridge.createNew(now, { seed: 7, start: { x: 8, y: 52 }, storage });
     bridge.till(14, 47, SOIL);
+    bridge.state.minutes = 10 * 60;
     bridge.buySeed('parsnip');
     bridge.save();
     expect(storage.data.has(SAVE_KEY)).toBe(true);
@@ -192,5 +195,87 @@ describe('SimBridge 存档', () => {
     const bridge = SimBridge.loadOrDefault(storage, now, { start: { x: 8, y: 52 }, seed: 3 });
     expect(bridge.state.day).toBe(1);
     expect(bridge.state.gold).toBe(500);
+  });
+});
+
+describe('SimBridge 营业时间', () => {
+  it('种子店 09:00–17:00 之外买不了', () => {
+    const bridge = makeBridge();
+    bridge.state.minutes = 8 * 60;
+    const closed = bridge.buySeed('parsnip');
+    expect(closed.ok).toBe(false);
+    expect(closed.message).toContain('09:00');
+    bridge.state.minutes = 17 * 60;
+    expect(bridge.buySeed('parsnip').ok).toBe(false);
+    bridge.state.minutes = 16 * 60 + 59;
+    expect(bridge.buySeed('parsnip').ok).toBe(true);
+  });
+
+  it('出货箱 20:00 后封箱', () => {
+    const bridge = makeBridge();
+    bridge.addItem('parsnip', 1);
+    bridge.state.minutes = 20 * 60;
+    const result = bridge.shipAll();
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain('20:00');
+    expect(bridge.countItem('parsnip')).toBe(1);
+  });
+});
+
+describe('SimBridge 采集', () => {
+  it('砍树掉木头、清石掉石头、空格拾取', () => {
+    const bridge = makeBridge();
+    const energy = bridge.state.energy;
+    const chopped = bridge.spaceAction(20, 20, 'tree');
+    expect(chopped.ok).toBe(true);
+    expect(bridge.state.energy).toBe(energy - ENERGY_COST.chop);
+    expect(bridge.cleared(20, 20)).toBe(true);
+    expect(bridge.dropsAt(20, 20)[0]?.item).toBe('wood');
+    expect(bridge.spaceAction(20, 20, 'grass').ok).toBe(true);
+    expect(bridge.countItem('wood')).toBe(2);
+    expect(bridge.dropsAt(20, 20)).toEqual([]);
+
+    const cleared = bridge.clearStone(21, 20, 'stone');
+    expect(cleared.ok).toBe(true);
+    expect(bridge.pickup(21, 20).ok).toBe(true);
+    expect(bridge.countItem('stone')).toBe(1);
+    expect(bridge.pickup(21, 20).ok).toBe(false);
+  });
+
+  it('体力不足无法砍树', () => {
+    const bridge = makeBridge();
+    bridge.state.energy = 1;
+    expect(bridge.chop(20, 20, 'tree').ok).toBe(false);
+    expect(bridge.cleared(20, 20)).toBe(false);
+  });
+});
+
+describe('SimBridge 送礼与委托', () => {
+  it('送礼扣物品并加好感，每天只能送一次', () => {
+    const bridge = makeBridge();
+    bridge.addItem('parsnip', 1);
+    const result = bridge.giveGift('alan', 'parsnip');
+    expect(result.ok).toBe(true);
+    expect(bridge.countItem('parsnip')).toBe(0);
+    expect(bridge.state.npcs.alan?.hearts).toBe(GIFT.correctDelta);
+    bridge.addItem('parsnip', 1);
+    expect(bridge.giveGift('alan', 'parsnip').ok).toBe(false);
+    expect(bridge.giveGiftFromDialog('alan').ok).toBe(false);
+  });
+
+  it('委托接取后交付，扣作物、给金币与好感', () => {
+    const bridge = makeBridge();
+    expect(bridge.acceptBoardQuest('board_1').ok).toBe(true);
+    expect(bridge.turnInBoardQuest('board_1').ok).toBe(false);
+    bridge.addItem('parsnip', 2);
+    expect(bridge.boardQuestInfo().canTurnIn).toBe(true);
+    const gold = bridge.state.gold;
+    const result = bridge.turnInFromGiver('laomai');
+    expect(result.ok).toBe(true);
+    expect(bridge.countItem('parsnip')).toBe(0);
+    expect(bridge.state.gold).toBe(gold + 80);
+    expect(bridge.state.npcs.laomai?.hearts).toBe(1);
+    expect(bridge.boardQuestInfo().status).toBe('done');
+    expect(bridge.turnInBoardQuest('board_1').ok).toBe(false);
   });
 });
